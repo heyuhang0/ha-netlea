@@ -102,7 +102,7 @@ class ClientPayloadTests(unittest.IsolatedAsyncioTestCase):
 
         client._control = fake_control
         await client.async_turn_on()
-        await client.async_set_wave_level(0)
+        await client.async_set_work_mode(PROTOCOL.WORK_MODE_WAVE, wave_level=0)
 
         self.assertEqual(sent[0]["grade"], 0)
         self.assertEqual(sent[0]["wave_level"], 0)

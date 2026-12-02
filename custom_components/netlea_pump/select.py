@@ -107,7 +107,7 @@ class NetleaPumpWavePatternSelect(NetleaPumpEntity, SelectEntity):
 
     @property
     def current_option(self) -> str | None:
-        option = WAVE_PATTERN_KEYS.get(self.coordinator.data.state.wave_mode)
+        option = WAVE_PATTERN_KEYS.get(self.coordinator.selected_wave_mode)
         return option if option in self.options else None
 
     async def async_select_option(self, option: str) -> None:

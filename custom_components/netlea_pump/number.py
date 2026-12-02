@@ -42,7 +42,7 @@ class NetleaPumpFlowLevelNumber(NetleaPumpEntity, NumberEntity):
 
     @property
     def native_value(self) -> float | None:
-        value = self.coordinator.data.state.grade
+        value = self.coordinator.selected_grade
         return value if value in self._spec.indices else None
 
     async def async_set_native_value(self, value: float) -> None:
@@ -67,7 +67,7 @@ class NetleaPumpWavePeriodLevelNumber(NetleaPumpEntity, NumberEntity):
 
     @property
     def native_value(self) -> float | None:
-        value = self.coordinator.data.state.wave_level
+        value = self.coordinator.selected_wave_level
         return value if value in self._spec.indices else None
 
     async def async_set_native_value(self, value: float) -> None:

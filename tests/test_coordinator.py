@@ -171,10 +171,10 @@ class FakeConnection:
         self.settings = PROTOCOL.PumpSettings(dormancy=0, buzzing_enable=1)
         self.state_received_at = datetime.now(timezone.utc)
         self.coordinator = coordinator
-        self.work_mode_calls: list[tuple[int, int | None]] = []
+        self.work_mode_calls: list[tuple[int, dict]] = []
 
-    async def async_set_work_mode(self, work_mode, *, feeding_level=None) -> None:
-        self.work_mode_calls.append((work_mode, feeding_level))
+    async def async_set_work_mode(self, work_mode, **levels) -> None:
+        self.work_mode_calls.append((work_mode, levels))
 
     async def async_disconnect(self) -> None:
         self.is_connected = False
@@ -185,7 +185,7 @@ class FakeConnection:
     async def async_query_settings(self):
         return self.settings
 
-    async def async_turn_on(self) -> None:
+    async def async_turn_on(self, **_levels) -> None:
         pass
 
     async def async_set_settings(self, settings) -> None:
@@ -261,7 +261,7 @@ class CoordinatorTests(unittest.IsolatedAsyncioTestCase):
             state_received_at=conn.state_received_at,
         )
 
-        async def turn_on():
+        async def turn_on(**_levels):
             conn.is_connected = False
 
         conn.async_turn_on = turn_on
@@ -328,7 +328,8 @@ class CoordinatorTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.coordinator.selected_feed_level, 4)
 
         await self.coordinator.async_set_work_mode(PROTOCOL.WORK_MODE_FEED)
-        self.assertEqual(conn.work_mode_calls, [(PROTOCOL.WORK_MODE_FEED, 4)])
+        mode, levels = conn.work_mode_calls[0]
+        self.assertEqual((mode, levels["feeding_level"]), (PROTOCOL.WORK_MODE_FEED, 4))
 
     async def test_feed_duration_while_feeding_resends_feed(self) -> None:
         conn = FakeConnection(self.coordinator)
@@ -341,7 +342,68 @@ class CoordinatorTests(unittest.IsolatedAsyncioTestCase):
         self._publish(conn)
 
         await self.coordinator.async_set_feed_duration(6)
-        self.assertEqual(conn.work_mode_calls, [(PROTOCOL.WORK_MODE_FEED, 6)])
+        mode, levels = conn.work_mode_calls[0]
+        self.assertEqual((mode, levels["feeding_level"]), (PROTOCOL.WORK_MODE_FEED, 6))
+
+    async def test_flow_level_during_pause_is_kept_for_next_mode(self) -> None:
+        conn = FakeConnection(self.coordinator)
+        conn.state = PROTOCOL.PumpState(
+            is_on=True, work_mode=PROTOCOL.WORK_MODE_PAUSE, grade=3, wave_level=5
+        )
+        self._publish(conn)
+
+        await self.coordinator.async_set_flow_level(7)
+        self.assertEqual(conn.work_mode_calls, [])
+        self.assertEqual(self.coordinator.selected_grade, 7)
+
+        await self.coordinator.async_set_work_mode(PROTOCOL.WORK_MODE_CONSTANT)
+        mode, levels = conn.work_mode_calls[0]
+        self.assertEqual((mode, levels["grade"]), (PROTOCOL.WORK_MODE_CONSTANT, 7))
+
+    async def test_flow_level_in_wave_keeps_wave(self) -> None:
+        conn = FakeConnection(self.coordinator)
+        conn.state = PROTOCOL.PumpState(
+            is_on=True, work_mode=PROTOCOL.WORK_MODE_WAVE, grade=3, wave_level=5
+        )
+        self._publish(conn)
+
+        await self.coordinator.async_set_flow_level(4)
+        mode, levels = conn.work_mode_calls[0]
+        self.assertEqual((mode, levels["grade"]), (PROTOCOL.WORK_MODE_WAVE, 4))
+
+    async def test_wave_period_outside_wave_does_not_change_mode(self) -> None:
+        conn = FakeConnection(self.coordinator)
+        conn.state = PROTOCOL.PumpState(
+            is_on=True, work_mode=PROTOCOL.WORK_MODE_CONSTANT, grade=3, wave_level=5
+        )
+        self._publish(conn)
+
+        await self.coordinator.async_set_wave_level(9)
+        self.assertEqual(conn.work_mode_calls, [])
+        self.assertEqual(self.coordinator.selected_wave_level, 9)
+
+        await self.coordinator.async_set_work_mode(PROTOCOL.WORK_MODE_WAVE)
+        mode, levels = conn.work_mode_calls[0]
+        self.assertEqual((mode, levels["wave_level"]), (PROTOCOL.WORK_MODE_WAVE, 9))
+
+    async def test_levels_follow_device_while_mode_runs(self) -> None:
+        conn = FakeConnection(self.coordinator)
+        conn.state = PROTOCOL.PumpState(
+            is_on=True, work_mode=PROTOCOL.WORK_MODE_PAUSE, grade=3, wave_level=5
+        )
+        self._publish(conn)
+        await self.coordinator.async_set_flow_level(7)
+
+        # The pump's own buttons change the level while Flow runs.
+        conn.state = PROTOCOL.PumpState(
+            is_on=True, work_mode=PROTOCOL.WORK_MODE_CONSTANT, grade=2, wave_level=5
+        )
+        self.coordinator._handle_push(conn, "state")
+        conn.state = PROTOCOL.PumpState(
+            is_on=True, work_mode=PROTOCOL.WORK_MODE_PAUSE, grade=2, wave_level=5
+        )
+        self.coordinator._handle_push(conn, "state")
+        self.assertEqual(self.coordinator.selected_grade, 2)
 
 
 async def _noop() -> None:

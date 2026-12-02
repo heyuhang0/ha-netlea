@@ -85,10 +85,14 @@ class NetleaPumpCoordinator(DataUpdateCoordinator[PumpData]):
         )
         self._entry = entry
         self._conn: PumpConnection | None = None
-        # Feed duration to use for the next Feed. The firmware only takes a
-        # feed level together with Feed mode, as the app does, so outside Feed
-        # this is kept here (restored by the select entity) rather than sent.
+        # Levels chosen in HA for a mode that is not running. The firmware
+        # only takes a mode's levels together with that mode (the app shows
+        # them only for the current mode), so they are kept here and sent
+        # when the mode is entered. Feed level is restored by its entity.
         self.feed_level: int | None = None
+        self.grade: int | None = None
+        self.wave_level: int | None = None
+        self.wave_mode: int | None = None
         self._lock = asyncio.Lock()
 
     # -- published snapshot ----------------------------------------------
@@ -111,7 +115,8 @@ class NetleaPumpCoordinator(DataUpdateCoordinator[PumpData]):
         state = self.state
         if state is None:
             return None
-        return self.capabilities.wave_period_seconds(state.wave_level)
+        level = self.selected_wave_level
+        return self.capabilities.wave_period_seconds(level) if level is not None else None
 
     @property
     def feed_end_time(self) -> datetime | None:
@@ -131,27 +136,72 @@ class NetleaPumpCoordinator(DataUpdateCoordinator[PumpData]):
         )
         return end if end > dt_util.now(timezone.utc) else None
 
+    def _running(self, *work_modes: int) -> bool:
+        state = self.state
+        return state is not None and state.is_on and state.work_mode in work_modes
+
     @property
     def is_feeding(self) -> bool:
+        return self._running(p.WORK_MODE_FEED)
+
+    def _selected(self, live: bool, observed: int | None, chosen: int | None) -> int | None:
+        """The device's value while its mode runs, else the value chosen in HA."""
+        if live or chosen is None:
+            return observed
+        return chosen
+
+    @property
+    def selected_grade(self) -> int | None:
         state = self.state
-        return (
-            state is not None
-            and state.is_on
-            and state.work_mode == p.WORK_MODE_FEED
+        return self._selected(
+            self._running(p.WORK_MODE_CONSTANT, p.WORK_MODE_WAVE),
+            state.grade if state is not None else None,
+            self.grade,
+        )
+
+    @property
+    def selected_wave_level(self) -> int | None:
+        state = self.state
+        return self._selected(
+            self._running(p.WORK_MODE_WAVE),
+            state.wave_level if state is not None else None,
+            self.wave_level,
+        )
+
+    @property
+    def selected_wave_mode(self) -> int | None:
+        state = self.state
+        return self._selected(
+            self._running(p.WORK_MODE_WAVE),
+            state.wave_mode if state is not None else None,
+            self.wave_mode,
         )
 
     @property
     def selected_feed_level(self) -> int:
-        """The running feed's level while feeding, else the next feed's."""
         feed_minutes = self.capabilities.feed_minutes
         state = self.state
-        if self.is_feeding and state is not None and state.feeding_level in feed_minutes:
-            return state.feeding_level
+        level = self._selected(
+            self.is_feeding,
+            state.feeding_level if state is not None else None,
+            self.feed_level,
+        )
+        if level in feed_minutes:
+            return level
         if self.feed_level in feed_minutes:
             return self.feed_level
-        if state is not None and state.feeding_level in feed_minutes:
-            return state.feeding_level
         return self.capabilities.feed_default_level
+
+    def _levels(self, **overrides: int) -> dict[str, int]:
+        """Levels to send with a mode change: chosen values, else the device's."""
+        levels = {
+            "grade": self.selected_grade,
+            "wave_level": self.selected_wave_level,
+            "wave_mode": self.selected_wave_mode,
+            "feeding_level": self.selected_feed_level,
+        }
+        levels.update(overrides)
+        return {key: value for key, value in levels.items() if value is not None}
 
     def _snapshot(self, conn: PumpConnection) -> PumpData | None:
         if conn.state is None:
@@ -166,6 +216,22 @@ class NetleaPumpCoordinator(DataUpdateCoordinator[PumpData]):
         snapshot = self._snapshot(conn)
         if snapshot is not None:
             self.async_set_updated_data(snapshot)
+
+    def async_set_updated_data(self, data: PumpData) -> None:
+        super().async_set_updated_data(data)
+        self._follow_device(data.state)
+
+    def _follow_device(self, state: p.PumpState) -> None:
+        """While a mode runs, its levels follow the device (e.g. its buttons)."""
+        if not state.is_on:
+            return
+        if state.work_mode in (p.WORK_MODE_CONSTANT, p.WORK_MODE_WAVE):
+            self.grade = state.grade
+        if state.work_mode == p.WORK_MODE_WAVE:
+            self.wave_level = state.wave_level
+            self.wave_mode = state.wave_mode
+        if state.work_mode == p.WORK_MODE_FEED and state.feeding_level in self.capabilities.feed_minutes:
+            self.feed_level = state.feeding_level
 
     # -- coordinator lifecycle --------------------------------------------
 
@@ -192,6 +258,7 @@ class NetleaPumpCoordinator(DataUpdateCoordinator[PumpData]):
             snapshot = self._snapshot(conn)
             if snapshot is None:
                 raise UpdateFailed(f"{self.device_name}: no state reported")
+            self._follow_device(snapshot.state)
             return snapshot
 
     async def _async_ensure_connected(self) -> None:
@@ -307,47 +374,54 @@ class NetleaPumpCoordinator(DataUpdateCoordinator[PumpData]):
             self._publish_snapshot(conn)
 
     async def async_turn_on(self) -> None:
-        await self._async_execute(lambda conn: conn.async_turn_on())
+        levels = self._levels()
+        await self._async_execute(lambda conn: conn.async_turn_on(**levels))
 
     async def async_turn_off(self) -> None:
         await self._async_execute(lambda conn: conn.async_turn_off())
 
     async def async_set_work_mode(self, work_mode: int) -> None:
-        feeding_level: int | None = None
-        if work_mode == p.WORK_MODE_FEED:
-            feeding_level = self.selected_feed_level
+        levels = self._levels()
         await self._async_execute(
-            lambda conn: conn.async_set_work_mode(
-                work_mode, feeding_level=feeding_level
-            )
+            lambda conn: conn.async_set_work_mode(work_mode, **levels)
+        )
+
+    async def _async_choose(self, live: bool, **change: int) -> None:
+        """Send a level now if its mode runs; otherwise keep it for later."""
+        if not live:
+            self.async_update_listeners()
+            return
+        state = self.state
+        assert state is not None
+        levels = self._levels(**change)
+        await self._async_execute(
+            lambda conn: conn.async_set_work_mode(state.work_mode, **levels)
         )
 
     async def async_set_flow_level(self, grade: int) -> None:
-        await self._async_execute(lambda conn: conn.async_set_grade(grade))
+        self.grade = grade
+        await self._async_choose(
+            self._running(p.WORK_MODE_CONSTANT, p.WORK_MODE_WAVE), grade=grade
+        )
 
     async def async_set_wave_level(self, level: int) -> None:
-        await self._async_execute(lambda conn: conn.async_set_wave_level(level))
+        self.wave_level = level
+        await self._async_choose(self._running(p.WORK_MODE_WAVE), wave_level=level)
 
     async def async_set_wave_pattern(self, wave_pattern: int) -> None:
-        await self._async_execute(
-            lambda conn: conn.async_set_wave_pattern(wave_pattern)
+        self.wave_mode = wave_pattern
+        await self._async_choose(
+            self._running(p.WORK_MODE_WAVE), wave_mode=wave_pattern
         )
 
     async def async_set_feed_duration(self, feeding_level: int) -> None:
         """Choose the feed duration; never starts a feed.
 
-        While feeding, re-send Feed with the new level like the app does
-        (the countdown restarts). Otherwise keep it for the next Feed.
+        While feeding, Feed is re-sent with the new level like the app does
+        (the countdown restarts).
         """
         self.feed_level = feeding_level
-        if self.is_feeding:
-            await self._async_execute(
-                lambda conn: conn.async_set_work_mode(
-                    p.WORK_MODE_FEED, feeding_level=feeding_level
-                )
-            )
-        else:
-            self.async_update_listeners()
+        await self._async_choose(self.is_feeding, feeding_level=feeding_level)
 
     async def async_update_settings(self, **changes: Any) -> None:
         async with self._lock:

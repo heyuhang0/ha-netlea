@@ -31,8 +31,8 @@ SG-2500-SP1w21:
 |---|---|---|
 | Power | switch | Main entity; entity ID follows the device name (`switch.<device>`) |
 | Mode | select | Flow, Wave, Feed, Pause |
-| Flow level | number | Shared `grade`: Flow level and Wave peak flow |
-| Wave period level | number | Raw `waveLevel` |
+| Flow level | number | Shared `grade`: Flow level and Wave peak flow; outside Flow/Wave it is kept for the next mode |
+| Wave period level | number | Raw `waveLevel`; outside Wave it is kept for the next Wave |
 | Feed duration | select | Exact model durations; used by the next Mode = Feed, or applied to a running feed (restarts its countdown) |
 | Feed end time | timestamp | Relative “in N minutes”; unknown outside Feed |
 | Estimated power | sensor | Flow/Wave table lookup; 0 W for off/Feed/Pause |

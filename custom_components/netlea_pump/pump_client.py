@@ -392,16 +392,21 @@ class PumpConnection:
         return self.state
 
     @staticmethod
-    def _control_base(state: p.PumpState) -> dict[str, int]:
-        """Preserve valid zero levels; only waveMode 0 is treated as unset."""
-        return {
+    def _control_base(state: p.PumpState, levels: dict[str, int]) -> dict[str, int]:
+        """The device's levels, overridden by the caller's.
+
+        Valid zero levels are kept; only waveMode 0 is treated as unset.
+        """
+        base = {
             "wave_mode": state.wave_mode or 1,
             "grade": state.grade,
             "wave_level": state.wave_level,
             "feeding_level": state.feeding_level,
         }
+        base.update(levels)
+        return base
 
-    async def async_turn_on(self) -> None:
+    async def async_turn_on(self, **levels: int) -> None:
         state = self._require_state()
         work_mode = state.work_mode or p.WORK_MODE_CONSTANT
         if work_mode in (p.WORK_MODE_CLOSE, p.WORK_MODE_SUCK):
@@ -412,7 +417,7 @@ class PumpConnection:
             automatic=state.automatic,
             work_mode=work_mode,
             restore_act_time=2,
-            **self._control_base(state),
+            **self._control_base(state, levels),
         )
 
     async def async_turn_off(self) -> None:
@@ -423,62 +428,22 @@ class PumpConnection:
             automatic=state.automatic,
             work_mode=state.work_mode,
             restore_act_time=0,
-            **self._control_base(state),
+            **self._control_base(state, {}),
         )
 
-    async def async_set_work_mode(
-        self, work_mode: int, *, feeding_level: int | None = None
-    ) -> None:
+    async def async_set_work_mode(self, work_mode: int, **levels: int) -> None:
+        """Run ``work_mode`` with the given levels (others as reported).
+
+        The firmware only applies a mode's levels together with that mode,
+        so level changes are sent as a write of the mode they belong to.
+        """
         state = self._require_state()
-        if feeding_level is None:
-            feeding_level = state.feeding_level
         await self._control(
             run_mode=2,
             is_on=1,
             automatic=0,
             work_mode=work_mode,
-            **{
-                **self._control_base(state),
-                "feeding_level": feeding_level,
-            },
-        )
-
-    async def async_set_grade(self, grade: int, *, wave: bool | None = None) -> None:
-        """Set the shared `grade` field.
-
-        Flow level and Wave peak flow are the same device field. When the
-        current mode is Wave, keep Wave; otherwise select Flow.
-        """
-        state = self._require_state()
-        if wave is None:
-            wave = state.work_mode == p.WORK_MODE_WAVE
-        await self._control(
-            run_mode=2,
-            is_on=1,
-            automatic=0,
-            work_mode=p.WORK_MODE_WAVE if wave else p.WORK_MODE_CONSTANT,
-            **{**self._control_base(state), "grade": grade},
-        )
-
-    async def async_set_wave_level(self, level: int) -> None:
-        """Set waveLevel and select Wave mode."""
-        state = self._require_state()
-        await self._control(
-            run_mode=2,
-            is_on=1,
-            automatic=0,
-            work_mode=p.WORK_MODE_WAVE,
-            **{**self._control_base(state), "wave_level": level},
-        )
-
-    async def async_set_wave_pattern(self, wave_mode: int) -> None:
-        state = self._require_state()
-        await self._control(
-            run_mode=2,
-            is_on=1,
-            automatic=0,
-            work_mode=state.work_mode or p.WORK_MODE_WAVE,
-            **{**self._control_base(state), "wave_mode": wave_mode},
+            **self._control_base(state, levels),
         )
 
     async def async_set_settings(self, settings: p.PumpSettings) -> None:
