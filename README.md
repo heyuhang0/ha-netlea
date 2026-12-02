@@ -36,7 +36,7 @@ SG-2500-SP1w21:
 | Feed duration | number | Stores the duration; selecting Mode = Feed starts it |
 | Feed end time | timestamp | Relative “in N minutes”; unknown outside Feed |
 | Estimated power | sensor | Flow/Wave table lookup; 0 W for off/Feed/Pause |
-| Wave period | diagnostic sensor | Full-cycle seconds; SG series manual (SG2000–SG9000), verified on SG2500 |
+| Wave period | diagnostic sensor | Full-cycle seconds; from the SG series manual (SG2000–SG9000), verified on SG2500 |
 | Problem | binary sensor | `errorCode != 0` |
 | Error code | diagnostic sensor | `errorCode` |
 | Screen sleep, Button lock, Buzzer | config switches | cmd 34 |
@@ -79,8 +79,9 @@ Assistant or Bluetooth hardware.
 
 ## Notes
 
-- Wave period seconds use the SG series manual range (1.2–12.0 s; the manual
-  covers SG2000–SG9000) for all pump models; this has only been verified on
-  SG2500. The raw wave period level remains available for every model.
+- Wave period seconds are from the SG series manual (1.2–12.0 s full cycle;
+  the manual covers SG2000–SG9000) and apply to all pump models; this has only
+  been verified on SG2500. The raw wave period level remains available for
+  every model.
 - The integration uses the app's link handshake and control frame layout. The
   read path and the control frame format have been validated against the pump.
