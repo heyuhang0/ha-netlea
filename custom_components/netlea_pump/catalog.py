@@ -182,23 +182,8 @@ class PumpCapabilities:
             if value in WAVE_PATTERN_KEYS
         )
 
-    @property
-    def feed_minutes_values(self) -> tuple[int, ...]:
-        return tuple(sorted(set(self.feed_minutes.values())))
-
     def feed_minutes_for_level(self, level: int) -> int | None:
         return self.feed_minutes.get(level)
-
-    def feed_level_for_minutes(self, minutes: int) -> int:
-        if not self.feed_minutes:
-            return self.feed_default_level
-        return min(
-            self.feed_minutes,
-            key=lambda level: (
-                abs(self.feed_minutes[level] - minutes),
-                self.feed_minutes[level],
-            ),
-        )
 
     def estimated_power(self, state: p.PumpState) -> float | None:
         """App logic: Flow/Wave table lookup; off/Feed/Pause/Close = 0 W."""
@@ -263,7 +248,7 @@ def _wave_patterns(wave_config: Mapping[str, Any] | None) -> tuple[int, ...]:
             continue
         if value in WAVE_PATTERN_KEYS:
             patterns.add(value)
-    return tuple(sorted(patterns)) or (1, 2, 3)
+    return tuple(sorted(patterns))
 
 
 @dataclass(frozen=True)

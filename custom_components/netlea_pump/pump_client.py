@@ -294,18 +294,19 @@ class PumpConnection:
 
     async def async_query_state(self) -> p.PumpState:
         frame = await self._request(self._frame(p.CMD_QUERY_STATE), p.CMD_QUERY_STATE)
-        self.state = p.parse_state(frame.payload)
+        try:
+            self.state = p.parse_state(frame.payload)
+        except ValueError as err:
+            raise PumpError(f"invalid state reply: {err}") from err
         return self.state
 
     async def async_query_settings(self) -> p.PumpSettings:
         frame = await self._request(self._frame(p.CMD_SETTINGS), p.CMD_SETTINGS)
-        self.settings = p.parse_settings(frame.payload)
+        try:
+            self.settings = p.parse_settings(frame.payload)
+        except ValueError as err:
+            raise PumpError(f"invalid settings reply: {err}") from err
         return self.settings
-
-    async def async_query_schedules(self) -> list[p.ScheduleSlot]:
-        frame = await self._request(self._frame(p.CMD_SCHEDULES), p.CMD_SCHEDULES)
-        self.schedules = p.parse_schedules(frame.payload)
-        return self.schedules
 
     async def _control(self, **changes: Any) -> None:
         """Send a control write.
@@ -452,19 +453,9 @@ class PumpConnection:
         await self._control(
             run_mode=2 if start else state.run_mode,
             is_on=1 if start else int(state.is_on),
-            automatic=0,
+            automatic=0 if start else state.automatic,
             work_mode=p.WORK_MODE_FEED if start else state.work_mode,
             **{**self._control_base(state), "feeding_level": feeding_level},
-        )
-
-    async def async_pause(self) -> None:
-        state = self._state_or_default()
-        await self._control(
-            run_mode=2,
-            is_on=1,
-            automatic=0,
-            work_mode=p.WORK_MODE_PAUSE,
-            **self._control_base(state),
         )
 
     async def async_set_settings(self, settings: p.PumpSettings) -> None:

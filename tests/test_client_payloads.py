@@ -76,6 +76,47 @@ class ClientPayloadTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(sent[0]["wave_level"], 0)
         self.assertEqual(sent[1]["wave_level"], 0)
 
+    async def test_feed_duration_preserves_automatic(self) -> None:
+        client = CLIENT.PumpConnection("fake", "Test Pump")
+        client.state = PROTOCOL.PumpState(
+            is_on=True,
+            work_mode=PROTOCOL.WORK_MODE_CONSTANT,
+            automatic=2,
+            grade=5,
+            wave_level=1,
+            wave_mode=1,
+            feeding_level=1,
+        )
+        sent: list[dict] = []
+
+        async def fake_control(**changes):
+            sent.append(changes)
+
+        client._control = fake_control
+        await client.async_set_feeding_level(3, start=False)
+
+        self.assertEqual(sent[0]["automatic"], 2)
+        self.assertEqual(sent[0]["feeding_level"], 3)
+
+    async def test_malformed_replies_raise_pump_error(self) -> None:
+        client = CLIENT.PumpConnection("fake", "Test Pump")
+
+        async def fake_request(*args, **kwargs):
+            return PROTOCOL.Frame(
+                device_type=2,
+                cmd=PROTOCOL.CMD_QUERY_STATE,
+                code=PROTOCOL.CODE_SUCCESS,
+                request_state=PROTOCOL.REQUEST_STATE_REPLY,
+                payload=b"\x00",
+                raw=b"",
+            )
+
+        client._request = fake_request
+        with self.assertRaises(CLIENT.PumpError):
+            await client.async_query_state()
+        with self.assertRaises(CLIENT.PumpError):
+            await client.async_query_settings()
+
 
 if __name__ == "__main__":
     unittest.main()

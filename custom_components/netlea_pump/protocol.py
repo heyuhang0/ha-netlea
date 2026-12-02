@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import datetime
 from dataclasses import dataclass
-from typing import Iterable, Sequence
+from typing import Iterable
 
 PROTOCOL_5A = 0x5A
 PROTOCOL_6A = 0x6A
@@ -419,21 +419,6 @@ def parse_pause_notice(payload: bytes) -> dict[str, int]:
 # ---------------------------------------------------------------------------
 
 
-def frame_query_state(
-    device_type: int = DEFAULT_DEVICE_TYPE,
-    *,
-    protocol_type: int = PROTOCOL_5A,
-    seq: int = 0,
-) -> bytes:
-    return build_frame(
-        CMD_QUERY_STATE,
-        cmd_type=CMD_TYPE_QUERY,
-        device_type=device_type,
-        protocol_type=protocol_type,
-        seq=seq,
-    )
-
-
 def encode_control(
     *,
     run_mode: int = 0,
@@ -462,38 +447,6 @@ def encode_control(
     ) + (restore_act_time & 0xFFFF).to_bytes(2, "little") + bytes([reserve1 & 0xFF])
 
 
-def frame_control(
-    device_type: int = DEFAULT_DEVICE_TYPE,
-    *,
-    protocol_type: int = PROTOCOL_5A,
-    seq: int = 0,
-    **kwargs,
-) -> bytes:
-    return build_frame(
-        CMD_CONTROL,
-        encode_control(**kwargs),
-        device_type=device_type,
-        cmd_type=CMD_TYPE_WRITE,
-        protocol_type=protocol_type,
-        seq=seq,
-    )
-
-
-def frame_query_settings(
-    device_type: int = DEFAULT_DEVICE_TYPE,
-    *,
-    protocol_type: int = PROTOCOL_5A,
-    seq: int = 0,
-) -> bytes:
-    return build_frame(
-        CMD_SETTINGS,
-        cmd_type=CMD_TYPE_QUERY,
-        device_type=device_type,
-        protocol_type=protocol_type,
-        seq=seq,
-    )
-
-
 def encode_settings(settings: PumpSettings) -> bytes:
     return bytes(
         [
@@ -506,92 +459,6 @@ def encode_settings(settings: PumpSettings) -> bytes:
             settings.reserve3 & 0xFF,
             settings.reserve4 & 0xFF,
         ]
-    )
-
-
-def frame_set_settings(
-    settings: PumpSettings,
-    device_type: int = DEFAULT_DEVICE_TYPE,
-    *,
-    protocol_type: int = PROTOCOL_5A,
-    seq: int = 0,
-) -> bytes:
-    return build_frame(
-        CMD_SETTINGS,
-        encode_settings(settings),
-        device_type=device_type,
-        cmd_type=CMD_TYPE_WRITE,
-        protocol_type=protocol_type,
-        seq=seq,
-    )
-
-
-def frame_query_schedules(
-    device_type: int = DEFAULT_DEVICE_TYPE,
-    *,
-    protocol_type: int = PROTOCOL_5A,
-    seq: int = 0,
-) -> bytes:
-    return build_frame(
-        CMD_SCHEDULES,
-        cmd_type=CMD_TYPE_QUERY,
-        device_type=device_type,
-        protocol_type=protocol_type,
-        seq=seq,
-    )
-
-
-def encode_schedules(slots: Sequence[ScheduleSlot]) -> bytes:
-    """Encode up to 10 slots; pad to the fixed 10-slot (130-byte) layout."""
-    if len(slots) > SCHEDULE_SLOTS:
-        raise ValueError(f"at most {SCHEDULE_SLOTS} schedules are supported")
-    out = bytearray()
-    for slot in slots:
-        out += slot.to_bytes()
-    for _ in range(SCHEDULE_SLOTS - len(slots)):
-        out += bytes(SCHEDULE_SLOT_SIZE)
-    return bytes(out)
-
-
-def frame_set_schedules(
-    slots: Sequence[ScheduleSlot],
-    device_type: int = DEFAULT_DEVICE_TYPE,
-    *,
-    protocol_type: int = PROTOCOL_5A,
-    seq: int = 0,
-) -> bytes:
-    return build_frame(
-        CMD_SCHEDULES,
-        encode_schedules(slots),
-        device_type=device_type,
-        cmd_type=CMD_TYPE_WRITE,
-        protocol_type=protocol_type,
-        seq=seq,
-    )
-
-
-def frame_cancel_pause(
-    notice_id: int = 1,
-    oper_status: int = 1,
-    device_type: int = DEFAULT_DEVICE_TYPE,
-    *,
-    protocol_type: int = PROTOCOL_5A,
-    seq: int = 0,
-) -> bytes:
-    """Best-effort `cmd 49` cancel-pause.
-
-    The app's own builder is broken in the bundle (references an undefined
-    variable); this mirrors its apparent intent (noticeId, operStatus, then an
-    8-byte pauseTime field). Unverified against hardware.
-    """
-    body = bytes([notice_id & 0xFF, oper_status & 0xFF]) + (0).to_bytes(8, "little")
-    return build_frame(
-        CMD_PAUSE_NOTICE,
-        body,
-        device_type=device_type,
-        cmd_type=CMD_TYPE_WRITE,
-        protocol_type=protocol_type,
-        seq=seq,
     )
 
 
@@ -632,25 +499,6 @@ def encode_time_sync(
     )
 
 
-def frame_time_sync(
-    when: datetime.datetime | None = None,
-    *,
-    group_id: int = 0,
-    tz_offset_hours: int | None = None,
-    cmd_type: int = CMD_TYPE_QUERY,
-    protocol_type: int = PROTOCOL_5A,
-    seq: int = 0,
-) -> bytes:
-    return build_frame(
-        CMD_TIME_SYNC,
-        encode_time_sync(when, group_id=group_id, tz_offset_hours=tz_offset_hours),
-        device_type=DEVICE_TYPE_LAMP,
-        cmd_type=cmd_type,
-        protocol_type=protocol_type,
-        seq=seq,
-    )
-
-
 def encode_set_token(
     token: int = 0, *, token_type: int = 0, head: int = 106
 ) -> bytes:
@@ -664,22 +512,3 @@ def encode_set_token(
         (token & 0xFFFFFFFF).to_bytes(4, "big") if token else b"\x00\x00"
     )
     return bytes([token_type & 0xFF]) + token_bytes + bytes([head & 0xFF])
-
-
-def frame_set_token(
-    token: int = 0,
-    *,
-    token_type: int = 0,
-    head: int = 106,
-    cmd_type: int = CMD_TYPE_QUERY,
-    protocol_type: int = PROTOCOL_5A,
-    seq: int = 0,
-) -> bytes:
-    return build_frame(
-        CMD_SET_TOKEN,
-        encode_set_token(token, token_type=token_type, head=head),
-        device_type=DEVICE_TYPE_LAMP,
-        cmd_type=cmd_type,
-        protocol_type=protocol_type,
-        seq=seq,
-    )

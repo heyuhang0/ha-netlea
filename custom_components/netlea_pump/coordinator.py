@@ -159,6 +159,11 @@ class NetleaPumpCoordinator(DataUpdateCoordinator[PumpData]):
             except PumpError:
                 # Keep the last known settings; state control still works.
                 pass
+            # A notification may have arrived while settings were being read;
+            # publish the latest state, not the earlier poll result.
+            latest = self._conn.state if self._conn is not None else None
+            if latest is not None:
+                state = latest
             self._record_state(state)
             return PumpData(state=state, settings=self._settings)
 

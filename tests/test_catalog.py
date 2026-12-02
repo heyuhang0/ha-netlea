@@ -66,7 +66,7 @@ class CatalogTests(unittest.TestCase):
             self.capabilities.mode_keys, ("flow", "wave", "feed", "pause")
         )
         self.assertEqual(
-            self.capabilities.feed_minutes_values,
+            tuple(sorted(set(self.capabilities.feed_minutes.values()))),
             (5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55, 60),
         )
 
