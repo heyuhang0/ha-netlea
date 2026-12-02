@@ -10,6 +10,8 @@ from homeassistant import config_entries
 from homeassistant.components.bluetooth import (
     BluetoothServiceInfoBleak,
     async_discovered_service_info,
+    async_request_active_scan,
+    async_scanner_devices_by_address,
 )
 from homeassistant.data_entry_flow import FlowResult
 from homeassistant.helpers.selector import (
@@ -23,6 +25,7 @@ from .catalog import (
     WAVE_PERIOD_MAX_SECONDS,
     WAVE_PERIOD_MIN_SECONDS,
     PumpCapabilities,
+    PumpCatalog,
     PumpModel,
     get_catalog,
 )
@@ -44,6 +47,7 @@ class NetleaPumpConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
     def __init__(self) -> None:
         self._discovery: BluetoothServiceInfoBleak | None = None
+        self._advertised_name: str | None = None
         self._model: PumpModel | None = None
         self._capabilities: PumpCapabilities | None = None
 
@@ -54,16 +58,17 @@ class NetleaPumpConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         await self.async_set_unique_id(discovery_info.address)
         self._abort_if_unique_id_configured()
 
-        model, capabilities = self._resolve(discovery_info)
-        if model is None or capabilities is None:
+        catalog = await self.hass.async_add_executor_job(get_catalog)
+        if not discovery_info.connectable:
             return self.async_abort(reason="unsupported_model")
-
-        self._discovery = discovery_info
-        self._model = model
-        self._capabilities = capabilities
-        self.context["title_placeholders"] = {
-            "name": _display_name(discovery_info, model)
-        }
+        detected = self._detect(catalog, discovery_info.address)
+        if detected is None:
+            return self.async_abort(reason="unsupported_model")
+        name, model = detected
+        capabilities = catalog.capabilities(model)
+        if capabilities is None:
+            return self.async_abort(reason="unsupported_model")
+        self._set_discovery(discovery_info, name, model, capabilities)
         return await self.async_step_bluetooth_confirm()
 
     async def async_step_bluetooth_confirm(
@@ -71,27 +76,24 @@ class NetleaPumpConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     ) -> FlowResult:
         """Confirm a discovered pump."""
         assert self._discovery is not None
+        assert self._advertised_name is not None
         assert self._model is not None
         assert self._capabilities is not None
 
         if user_input is not None:
             name = str(user_input.get(CONF_NAME, "")).strip()
-            return self._async_create_entry(
-                name or _display_name(self._discovery, self._model)
-            )
+            return self._async_create_entry(name or self._advertised_name)
 
         return self.async_show_form(
             step_id="bluetooth_confirm",
             data_schema=vol.Schema(
-                {
-                    vol.Required(
-                        CONF_NAME,
-                        default=_display_name(self._discovery, self._model),
-                    ): str
-                }
+                {vol.Required(CONF_NAME, default=self._advertised_name): str}
             ),
             description_placeholders=_placeholders(
-                self._discovery, self._model, self._capabilities
+                self._discovery.address,
+                self._advertised_name,
+                self._model,
+                self._capabilities,
             ),
         )
 
@@ -99,7 +101,7 @@ class NetleaPumpConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         self, user_input: dict[str, Any] | None = None
     ) -> FlowResult:
         """Let the user pick a pump seen by any Bluetooth adapter/proxy."""
-        pumps = self._discovered_pumps()
+        pumps = await self._async_discovered_pumps(scan=user_input is None)
         if not pumps:
             return self.async_abort(reason="no_devices_found")
 
@@ -107,25 +109,18 @@ class NetleaPumpConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             discovered = pumps.get(user_input[CONF_ADDRESS])
             if discovered is None:
                 return self.async_abort(reason="no_devices_found")
-            info, model = discovered
+            info, name, model = discovered
             capabilities = get_catalog().capabilities(model)
             if capabilities is None:
                 return self.async_abort(reason="unsupported_model")
             await self.async_set_unique_id(info.address)
             self._abort_if_unique_id_configured()
-            self._discovery = info
-            self._model = model
-            self._capabilities = capabilities
-            self.context["title_placeholders"] = {
-                "name": _display_name(info, model)
-            }
+            self._set_discovery(info, name, model, capabilities)
             return await self.async_step_bluetooth_confirm()
 
         options = [
-            SelectOptionDict(value=address, label=_display_name(info, model))
-            for address, (info, model) in sorted(
-                pumps.items(), key=lambda item: item[0]
-            )
+            SelectOptionDict(value=address, label=name)
+            for address, (_info, name, _model) in sorted(pumps.items())
         ]
         return self.async_show_form(
             step_id="user",
@@ -145,26 +140,25 @@ class NetleaPumpConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     ) -> FlowResult:
         """Re-detect the model for an existing entry."""
         entry = self._get_reconfigure_entry()
-        pumps = self._discovered_pumps(
-            include_address=entry.data.get(CONF_ADDRESS)
+        pumps = await self._async_discovered_pumps(
+            scan=user_input is None,
+            include_address=entry.data.get(CONF_ADDRESS),
         )
 
         if user_input is not None:
             discovered = pumps.get(user_input[CONF_ADDRESS])
             if discovered is None:
                 return self.async_abort(reason="no_devices_found")
-            info, model = discovered
+            info, name, model = discovered
             if get_catalog().capabilities(model) is None:
                 return self.async_abort(reason="unsupported_model")
             await self.async_set_unique_id(info.address)
-            self.hass.config_entries.async_update_entry(
-                entry, title=_display_name(info, model)
-            )
+            self.hass.config_entries.async_update_entry(entry, title=name)
             return self.async_update_reload_and_abort(
                 entry,
                 data_updates={
                     CONF_ADDRESS: info.address,
-                    CONF_NAME: _display_name(info, model),
+                    CONF_NAME: name,
                     CONF_MODEL: model.name,
                     CONF_SYS_CONFIG_ID: model.sys_config_id,
                     CONF_DEVICE_TYPE: model.product_id,
@@ -175,13 +169,8 @@ class NetleaPumpConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             return self.async_abort(reason="no_devices_found")
 
         options = [
-            SelectOptionDict(
-                value=address,
-                label=_display_name(info, model),
-            )
-            for address, (info, model) in sorted(
-                pumps.items(), key=lambda item: item[0]
-            )
+            SelectOptionDict(value=address, label=name)
+            for address, (_info, name, _model) in sorted(pumps.items())
         ]
         return self.async_show_form(
             step_id="reconfigure",
@@ -199,45 +188,64 @@ class NetleaPumpConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             ),
         )
 
-    def _resolve(
-        self, discovery_info: BluetoothServiceInfoBleak
-    ) -> tuple[PumpModel | None, PumpCapabilities | None]:
-        catalog = get_catalog()
-        model = catalog.detect_model(
-            discovery_info.name
-            or getattr(discovery_info, "local_name", None)
-        )
-        if model is None or not discovery_info.connectable:
-            return None, None
-        capabilities = catalog.capabilities(model)
-        if capabilities is None:
-            return None, None
-        return model, capabilities
+    def _set_discovery(
+        self,
+        info: BluetoothServiceInfoBleak,
+        name: str,
+        model: PumpModel,
+        capabilities: PumpCapabilities,
+    ) -> None:
+        self._discovery = info
+        self._advertised_name = name
+        self._model = model
+        self._capabilities = capabilities
+        self.context["title_placeholders"] = {"name": name}
 
-    def _discovered_pumps(
-        self, *, include_address: str | None = None
-    ) -> dict[str, tuple[BluetoothServiceInfoBleak, PumpModel]]:
-        catalog = get_catalog()
+    def _detect(
+        self, catalog: PumpCatalog, address: str
+    ) -> tuple[str, PumpModel] | None:
+        """Match the advertised name heard by any scanner against the catalog.
+
+        The pump sends its name only in the scan response. A passive scanner
+        never receives it, and Home Assistant keeps the best-RSSI scanner's
+        advertisement, so look at every scanner that heard the address.
+        """
+        for device in async_scanner_devices_by_address(
+            self.hass, address, connectable=True
+        ):
+            name = device.advertisement.local_name or device.ble_device.name
+            if name and (model := catalog.detect_model(name)) is not None:
+                return name, model
+        return None
+
+    async def _async_discovered_pumps(
+        self, *, scan: bool, include_address: str | None = None
+    ) -> dict[str, tuple[BluetoothServiceInfoBleak, str, PumpModel]]:
+        catalog = await self.hass.async_add_executor_job(get_catalog)
+        if scan:
+            # Proxies in auto mode scan passively; scan responses carry the name.
+            await async_request_active_scan(self.hass)
         configured = {
             entry.data.get(CONF_ADDRESS)
             for entry in self._async_current_entries(include_ignore=False)
         }
-        pumps: dict[str, tuple[BluetoothServiceInfoBleak, PumpModel]] = {}
+        pumps: dict[str, tuple[BluetoothServiceInfoBleak, str, PumpModel]] = {}
         for info in async_discovered_service_info(self.hass, connectable=True):
             if info.address in configured and info.address != include_address:
                 continue
-            model = catalog.detect_model(
-                info.name or getattr(info, "local_name", None)
-            )
-            if model is None or catalog.capabilities(model) is None:
+            detected = self._detect(catalog, info.address)
+            if detected is None:
                 continue
-            pumps[info.address] = (info, model)
+            name, model = detected
+            if catalog.capabilities(model) is None:
+                continue
+            pumps[info.address] = (info, name, model)
         return pumps
 
     def _async_create_entry(self, name: str | None = None) -> FlowResult:
         assert self._discovery is not None
         assert self._model is not None
-        name = name or _display_name(self._discovery, self._model)
+        name = name or self._advertised_name or self._model.name
         return self.async_create_entry(
             title=name,
             data={
@@ -253,18 +261,9 @@ class NetleaPumpConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         )
 
 
-def _display_name(
-    discovery_info: BluetoothServiceInfoBleak, model: PumpModel
-) -> str:
-    return (
-        discovery_info.name
-        or getattr(discovery_info, "local_name", None)
-        or model.name
-    )
-
-
 def _placeholders(
-    discovery_info: BluetoothServiceInfoBleak,
+    address: str,
+    name: str,
     model: PumpModel,
     capabilities: PumpCapabilities,
 ) -> dict[str, str]:
@@ -283,8 +282,8 @@ def _placeholders(
             f"{WAVE_PERIOD_MAX_SECONDS:g} s"
         )
     return {
-        "name": _display_name(discovery_info, model),
-        "address": discovery_info.address,
+        "name": name,
+        "address": address,
         "model": model.name,
         "capabilities": " · ".join(parts),
     }

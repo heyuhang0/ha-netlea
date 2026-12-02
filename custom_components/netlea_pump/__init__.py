@@ -7,6 +7,7 @@ import logging
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 
+from .catalog import get_catalog
 from .const import DOMAIN, PLATFORMS
 from .coordinator import NetleaPumpCoordinator
 
@@ -14,6 +15,7 @@ _LOGGER = logging.getLogger(__name__)
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+    await hass.async_add_executor_job(get_catalog)
     coordinator = NetleaPumpCoordinator(hass, entry)
     await coordinator.async_config_entry_first_refresh()
 
