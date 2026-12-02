@@ -62,6 +62,7 @@ class PumpConnection:
         self._seq = 0
         self._request_timeout = request_timeout
         self._client: Any = None
+        self._disconnected = False
         self._assembler = p.FrameAssembler()
         self._pending: dict[int, asyncio.Future[p.Frame]] = {}
         self._write_lock = asyncio.Lock()
@@ -74,7 +75,11 @@ class PumpConnection:
 
     @property
     def is_connected(self) -> bool:
-        return bool(self._client and self._client.is_connected)
+        return bool(
+            self._client
+            and not self._disconnected
+            and self._client.is_connected
+        )
 
     @property
     def address(self) -> str:
@@ -85,11 +90,17 @@ class PumpConnection:
     ) -> None:
         if self.is_connected:
             return
+        def _on_disconnect(client: Any) -> None:
+            self._disconnected = True
+            if disconnected_callback is not None:
+                disconnected_callback(client)
+
+        self._disconnected = False
         client = await establish_connection(
             BleakClientWithServiceCache,
             self._ble_device,
             self._name,
-            disconnected_callback=disconnected_callback,
+            disconnected_callback=_on_disconnect,
             max_attempts=3,
         )
         self._client = client
@@ -109,6 +120,7 @@ class PumpConnection:
     async def async_disconnect(self) -> None:
         client = self._client
         self._client = None
+        self._disconnected = True
         if client is not None:
             with contextlib.suppress(Exception):
                 await client.stop_notify(NOTIFY_UUID)
@@ -338,6 +350,8 @@ class PumpConnection:
         try:
             await self.async_query_state()
         except PumpError:
+            if not self.is_connected:
+                raise PumpNotConnected("disconnected after command") from None
             if result is None:
                 raise PumpTimeout(
                     "command was not acknowledged and state could not be read"

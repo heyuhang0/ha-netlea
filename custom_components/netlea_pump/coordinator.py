@@ -225,6 +225,9 @@ class NetleaPumpCoordinator(DataUpdateCoordinator[PumpData]):
     @callback
     def _handle_disconnect(self, _client: Any) -> None:
         self._conn = None
+        self._mark_disconnected()
+
+    def _mark_disconnected(self) -> None:
         self.async_set_update_error(
             PumpError(f"{self.device_name} disconnected")
         )
@@ -253,16 +256,41 @@ class NetleaPumpCoordinator(DataUpdateCoordinator[PumpData]):
             await self._async_ensure_connected()
             try:
                 assert self._conn is not None
-                await action(self._conn)
+                conn = self._conn
+                await action(conn)
+            except PumpNotConnected as err:
+                self._mark_disconnected()
+                await self._async_close()
+                raise HomeAssistantError(f"{self.device_name}: {err}") from err
             except PumpError as err:
                 await self._async_close()
                 raise HomeAssistantError(f"{self.device_name}: {err}") from err
-            state = self._conn.state if self._conn else None
-            if state is None and self._conn is not None:
+
+            if not conn.is_connected:
+                self._mark_disconnected()
+                await self._async_close()
+                raise HomeAssistantError(
+                    f"{self.device_name}: disconnected after command"
+                )
+
+            state = conn.state
+            if state is None:
                 try:
-                    state = await self._conn.async_query_state()
-                except PumpError:
+                    state = await conn.async_query_state()
+                except PumpError as err:
+                    if not conn.is_connected:
+                        self._mark_disconnected()
+                        await self._async_close()
+                        raise HomeAssistantError(
+                            f"{self.device_name}: disconnected after command"
+                        ) from err
                     state = self._state
+            if not conn.is_connected:
+                self._mark_disconnected()
+                await self._async_close()
+                raise HomeAssistantError(
+                    f"{self.device_name}: disconnected after command"
+                )
             if state is not None:
                 self._record_state(state)
             if self._state is None:
