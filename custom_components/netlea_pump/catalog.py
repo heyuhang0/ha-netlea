@@ -37,9 +37,9 @@ WAVE_PATTERN_KEYS: dict[int, str] = {
     3: "turbulence",
 }
 
-# The SG-2500-SP1w21 manual gives 0.6–6.0 s half-cycle, i.e. 1.2–12.0 s full
-# cycle across its wave level range. Apply the same range to the other pump
-# models until their manuals are checked.
+# The SG series manual (SG2000–SG9000) gives 0.6–6.0 s half-cycle, i.e.
+# 1.2–12.0 s full cycle across the wave level range. Apply the same range to
+# all pump models; verified on SG2500.
 WAVE_PERIOD_MIN_SECONDS = 1.2
 WAVE_PERIOD_MAX_SECONDS = 12.0
 
@@ -216,8 +216,8 @@ class PumpCapabilities:
     def wave_period_seconds(self, level: int) -> float | None:
         """Full-cycle seconds for a wave level.
 
-        The range is taken from the SG-2500-SP1w21 manual and assumed for the
-        other pump models; it has only been verified on SG-2500-SP1w21.
+        The range is taken from the SG series manual (SG2000–SG9000) and
+        applied to all pump models; it has only been verified on SG2500.
         """
         if self.wave is None or level not in self.wave.indices:
             return None
