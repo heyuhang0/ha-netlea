@@ -68,6 +68,9 @@ def _load_package() -> tuple[object, object, object]:
             self.data = data
             self.last_update_success = True
 
+        def async_update_listeners(self):
+            pass
+
         def async_set_update_error(self, error):
             self.update_error = error
             self.last_update_success = False
@@ -168,6 +171,10 @@ class FakeConnection:
         self.settings = PROTOCOL.PumpSettings(dormancy=0, buzzing_enable=1)
         self.state_received_at = datetime.now(timezone.utc)
         self.coordinator = coordinator
+        self.work_mode_calls: list[tuple[int, int | None]] = []
+
+    async def async_set_work_mode(self, work_mode, *, feeding_level=None) -> None:
+        self.work_mode_calls.append((work_mode, feeding_level))
 
     async def async_disconnect(self) -> None:
         self.is_connected = False
@@ -303,6 +310,38 @@ class CoordinatorTests(unittest.IsolatedAsyncioTestCase):
             await self.coordinator.async_update_settings(dormancy=1)
         self.assertIs(self.coordinator.data, previous)
         self.assertFalse(self.coordinator.last_update_success)
+
+    def _publish(self, conn: FakeConnection) -> None:
+        self._attach(conn)
+        self.coordinator._handle_push(conn, "state")
+        self.coordinator._async_ensure_connected = lambda: _noop()
+
+    async def test_feed_duration_outside_feed_is_kept_for_next_feed(self) -> None:
+        conn = FakeConnection(self.coordinator)
+        conn.state = PROTOCOL.PumpState(
+            is_on=True, work_mode=PROTOCOL.WORK_MODE_CONSTANT, feeding_level=2
+        )
+        self._publish(conn)
+
+        await self.coordinator.async_set_feed_duration(4)
+        self.assertEqual(conn.work_mode_calls, [])
+        self.assertEqual(self.coordinator.selected_feed_level, 4)
+
+        await self.coordinator.async_set_work_mode(PROTOCOL.WORK_MODE_FEED)
+        self.assertEqual(conn.work_mode_calls, [(PROTOCOL.WORK_MODE_FEED, 4)])
+
+    async def test_feed_duration_while_feeding_resends_feed(self) -> None:
+        conn = FakeConnection(self.coordinator)
+        conn.state = PROTOCOL.PumpState(
+            is_on=True,
+            work_mode=PROTOCOL.WORK_MODE_FEED,
+            feeding_level=2,
+            remain_feeding_seconds=300,
+        )
+        self._publish(conn)
+
+        await self.coordinator.async_set_feed_duration(6)
+        self.assertEqual(conn.work_mode_calls, [(PROTOCOL.WORK_MODE_FEED, 6)])
 
 
 async def _noop() -> None:

@@ -481,24 +481,6 @@ class PumpConnection:
             **{**self._control_base(state), "wave_mode": wave_mode},
         )
 
-    async def async_set_feeding_level(
-        self, feeding_level: int, *, start: bool = True
-    ) -> None:
-        """Set the feed duration level.
-
-        ``start=True`` selects Feed mode (the app's countdown starts).
-        ``start=False`` only stores the duration and preserves the current
-        mode/on state.
-        """
-        state = self._require_state()
-        await self._control(
-            run_mode=2 if start else state.run_mode,
-            is_on=1 if start else int(state.is_on),
-            automatic=0 if start else state.automatic,
-            work_mode=p.WORK_MODE_FEED if start else state.work_mode,
-            **{**self._control_base(state), "feeding_level": feeding_level},
-        )
-
     async def async_set_settings(self, settings: p.PumpSettings) -> None:
         """Request settings; reported settings update only via _handle_frame."""
         await self._request(

@@ -7,6 +7,7 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from homeassistant.helpers.restore_state import RestoreEntity
 
 from .catalog import MODE_WORK_MODES, WAVE_PATTERN_KEYS, WORK_MODE_KEYS
 from .const import DOMAIN
@@ -53,7 +54,7 @@ class NetleaPumpModeSelect(NetleaPumpEntity, SelectEntity):
         await self.coordinator.async_set_work_mode(work_mode)
 
 
-class NetleaPumpFeedDurationSelect(NetleaPumpEntity, SelectEntity):
+class NetleaPumpFeedDurationSelect(NetleaPumpEntity, SelectEntity, RestoreEntity):
     """Feed duration from the model's exact feed-time list."""
 
     _attr_translation_key = "feed_duration"
@@ -71,10 +72,18 @@ class NetleaPumpFeedDurationSelect(NetleaPumpEntity, SelectEntity):
                 self._level_by_option[option] = level
         self._attr_options = list(self._level_by_option)
 
+    async def async_added_to_hass(self) -> None:
+        await super().async_added_to_hass()
+        if self.coordinator.feed_level is not None:
+            return
+        last = await self.async_get_last_state()
+        if last is not None and last.state in self._level_by_option:
+            self.coordinator.feed_level = self._level_by_option[last.state]
+
     @property
     def current_option(self) -> str | None:
         minutes = self.coordinator.capabilities.feed_minutes_for_level(
-            self.coordinator.data.state.feeding_level
+            self.coordinator.selected_feed_level
         )
         option = f"{minutes} min" if minutes is not None else None
         return option if option in self.options else None

@@ -33,7 +33,7 @@ SG-2500-SP1w21:
 | Mode | select | Flow, Wave, Feed, Pause |
 | Flow level | number | Shared `grade`: Flow level and Wave peak flow |
 | Wave period level | number | Raw `waveLevel` |
-| Feed duration | select | Exact model durations; selecting Mode = Feed starts it |
+| Feed duration | select | Exact model durations; used by the next Mode = Feed, or applied to a running feed (restarts its countdown) |
 | Feed end time | timestamp | Relative “in N minutes”; unknown outside Feed |
 | Estimated power | sensor | Flow/Wave table lookup; 0 W for off/Feed/Pause |
 | Wave period | diagnostic sensor | Full-cycle seconds; from the SG series manual (SG2000–SG9000), SG series models only, verified on SG2500 |

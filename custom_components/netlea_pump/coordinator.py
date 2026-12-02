@@ -85,6 +85,10 @@ class NetleaPumpCoordinator(DataUpdateCoordinator[PumpData]):
         )
         self._entry = entry
         self._conn: PumpConnection | None = None
+        # Feed duration to use for the next Feed. The firmware only takes a
+        # feed level together with Feed mode, as the app does, so outside Feed
+        # this is kept here (restored by the select entity) rather than sent.
+        self.feed_level: int | None = None
         self._lock = asyncio.Lock()
 
     # -- published snapshot ----------------------------------------------
@@ -126,6 +130,28 @@ class NetleaPumpCoordinator(DataUpdateCoordinator[PumpData]):
             seconds=state.remain_feeding_seconds
         )
         return end if end > dt_util.now(timezone.utc) else None
+
+    @property
+    def is_feeding(self) -> bool:
+        state = self.state
+        return (
+            state is not None
+            and state.is_on
+            and state.work_mode == p.WORK_MODE_FEED
+        )
+
+    @property
+    def selected_feed_level(self) -> int:
+        """The running feed's level while feeding, else the next feed's."""
+        feed_minutes = self.capabilities.feed_minutes
+        state = self.state
+        if self.is_feeding and state is not None and state.feeding_level in feed_minutes:
+            return state.feeding_level
+        if self.feed_level in feed_minutes:
+            return self.feed_level
+        if state is not None and state.feeding_level in feed_minutes:
+            return state.feeding_level
+        return self.capabilities.feed_default_level
 
     def _snapshot(self, conn: PumpConnection) -> PumpData | None:
         if conn.state is None:
@@ -289,10 +315,7 @@ class NetleaPumpCoordinator(DataUpdateCoordinator[PumpData]):
     async def async_set_work_mode(self, work_mode: int) -> None:
         feeding_level: int | None = None
         if work_mode == p.WORK_MODE_FEED:
-            state = self.state
-            current = state.feeding_level if state is not None else 0
-            if current not in self.capabilities.feed_minutes:
-                feeding_level = self.capabilities.feed_default_level
+            feeding_level = self.selected_feed_level
         await self._async_execute(
             lambda conn: conn.async_set_work_mode(
                 work_mode, feeding_level=feeding_level
@@ -311,9 +334,20 @@ class NetleaPumpCoordinator(DataUpdateCoordinator[PumpData]):
         )
 
     async def async_set_feed_duration(self, feeding_level: int) -> None:
-        await self._async_execute(
-            lambda conn: conn.async_set_feeding_level(feeding_level, start=False)
-        )
+        """Choose the feed duration; never starts a feed.
+
+        While feeding, re-send Feed with the new level like the app does
+        (the countdown restarts). Otherwise keep it for the next Feed.
+        """
+        self.feed_level = feeding_level
+        if self.is_feeding:
+            await self._async_execute(
+                lambda conn: conn.async_set_work_mode(
+                    p.WORK_MODE_FEED, feeding_level=feeding_level
+                )
+            )
+        else:
+            self.async_update_listeners()
 
     async def async_update_settings(self, **changes: Any) -> None:
         async with self._lock:
