@@ -318,6 +318,67 @@ class ClientPayloadTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(settings.dormancy, 1)
         self.assertEqual(client.settings.dormancy, 1)
 
+    # Frames captured from an SG-2500-SP1w21 with the motor wire unplugged.
+    ALARM_FAULT = bytes.fromhex("5a 0c 02 30 20 00 02 08 00 00 00 c2")
+    ALARM_CLEAR = bytes.fromhex("5a 0c 02 30 20 00 02 00 00 00 00 ba")
+    STATE_OK = bytes.fromhex(
+        "5a 17 02 21 00 00 03 02 01 02 00 03 01 01 01 01 0a 01 00 00 00 00 ae"
+    )
+
+    async def test_alarm_frames_set_and_clear_error_code(self) -> None:
+        client = CLIENT.PumpConnection("fake", "Test Pump")
+        client._on_notify(None, bytearray(self.STATE_OK))
+        received_at = client.state_received_at
+        self.assertEqual(client.state.error_code, 0)
+
+        client._on_notify(None, bytearray(self.ALARM_FAULT))
+        self.assertEqual(client.state.error_code, 8)
+        self.assertTrue(client.state.is_on)
+        self.assertIs(client.state_received_at, received_at)
+
+        client._on_notify(None, bytearray(self.ALARM_CLEAR))
+        self.assertEqual(client.state.error_code, 0)
+
+    async def test_last_report_wins_in_arrival_order(self) -> None:
+        client = CLIENT.PumpConnection("fake", "Test Pump")
+        client._on_notify(None, bytearray(self.STATE_OK + self.ALARM_FAULT))
+        self.assertEqual(client.state.error_code, 8)
+        client._on_notify(None, bytearray(self.STATE_OK))
+        self.assertEqual(client.state.error_code, 0)
+
+    async def test_alarm_without_state_is_ignored(self) -> None:
+        client = CLIENT.PumpConnection("fake", "Test Pump")
+        client._on_notify(None, bytearray(self.ALARM_FAULT))
+        self.assertIsNone(client.state)
+
+    async def test_refused_control_reads_state_before_raising(self) -> None:
+        client = CLIENT.PumpConnection("fake", "Test Pump")
+        transport = _attach_transport(client)
+        client.state = PROTOCOL.PumpState(
+            is_on=True, work_mode=1, grade=5, wave_level=1, wave_mode=1
+        )
+        refused = PROTOCOL.build_frame(
+            PROTOCOL.CMD_CONTROL, b"", device_type=2, cmd_type=0x22
+        )
+        faulted = PROTOCOL.build_frame(
+            PROTOCOL.CMD_QUERY_STATE,
+            bytes([0, 0, 1, 0, 0, 0, 0, 1, 1, 5, 1, 1, 0, 0, 8, 0]),
+            device_type=2,
+        )
+
+        def reply(data: bytes) -> None:
+            frame = PROTOCOL.parse_frame(data)
+            client._on_notify(
+                None,
+                bytearray(refused if frame.cmd == PROTOCOL.CMD_CONTROL else faulted),
+            )
+
+        transport.on_write = reply
+        with self.assertRaises(CLIENT.PumpCommandError) as ctx:
+            await client.async_set_work_mode(PROTOCOL.WORK_MODE_WAVE)
+        self.assertEqual(ctx.exception.code, PROTOCOL.CODE_ALARM)
+        self.assertEqual(client.state.error_code, 8)
+
 
 if __name__ == "__main__":
     unittest.main()

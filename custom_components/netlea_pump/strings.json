@@ -119,5 +119,22 @@
         "name": "Problem"
       }
     }
+  },
+  "exceptions": {
+    "cannot_connect": {
+      "message": "Could not connect to {name}. Check that it is powered and in Bluetooth range."
+    },
+    "no_response": {
+      "message": "{name} did not respond."
+    },
+    "disconnected": {
+      "message": "{name} disconnected. It will reconnect on the next action."
+    },
+    "alarm": {
+      "message": "{name} reports an alarm and refused the command. Check the Problem and Error code entities."
+    },
+    "refused": {
+      "message": "{name} refused the command."
+    }
   }
 }

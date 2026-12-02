@@ -41,7 +41,9 @@ def _load_package() -> tuple[object, object, object]:
         pass
 
     class HomeAssistantError(Exception):
-        pass
+        def __init__(self, *args, translation_key=None, **kwargs):
+            super().__init__(*args)
+            self.translation_key = translation_key
 
     exceptions.ConfigEntryError = ConfigEntryError
     exceptions.HomeAssistantError = HomeAssistantError
@@ -405,32 +407,84 @@ class CoordinatorTests(unittest.IsolatedAsyncioTestCase):
         self.coordinator._handle_push(conn, "state")
         self.assertEqual(self.coordinator.selected_grade, 2)
 
-    async def test_alarm_rejection_keeps_session_and_reads_fault(self) -> None:
+    def _refusing(self, code: int, *, fault: int = 0) -> FakeConnection:
+        """A connection whose control write the pump refuses with ``code``."""
         conn = FakeConnection(self.coordinator)
         self._publish(conn)
-        rejected = PROTOCOL.parse_frame(
-            PROTOCOL.build_frame(
-                PROTOCOL.CMD_CONTROL, b"", device_type=2, cmd_type=0x22
-            )
+        frame = PROTOCOL.Frame(
+            device_type=2,
+            cmd=PROTOCOL.CMD_CONTROL,
+            code=code,
+            request_state=PROTOCOL.REQUEST_STATE_REPLY,
+            payload=b"",
+            raw=b"",
         )
-        self.assertEqual(rejected.code, PROTOCOL.CODE_ALARM)
 
         async def set_work_mode(work_mode, **levels):
-            raise CLIENT.PumpCommandError(rejected)
-
-        async def query_state():
+            # _control reads the state before raising the refusal.
             conn.state = PROTOCOL.PumpState(
-                is_on=True, work_mode=PROTOCOL.WORK_MODE_CONSTANT, error_code=8
+                is_on=True, work_mode=PROTOCOL.WORK_MODE_CONSTANT, error_code=fault
             )
-            return conn.state
+            raise CLIENT.PumpCommandError(frame)
 
         conn.async_set_work_mode = set_work_mode
-        conn.async_query_state = query_state
-        with self.assertRaises(COORDINATOR.HomeAssistantError):
-            await self.coordinator.async_set_work_mode(PROTOCOL.WORK_MODE_WAVE)
+        return conn
 
+    async def test_alarm_refusal_keeps_session_and_publishes_fault(self) -> None:
+        conn = self._refusing(PROTOCOL.CODE_ALARM, fault=8)
+        with self.assertRaises(COORDINATOR.HomeAssistantError) as ctx:
+            await self.coordinator.async_set_work_mode(PROTOCOL.WORK_MODE_WAVE)
+        self.assertEqual(ctx.exception.translation_key, "alarm")
         self.assertIs(self.coordinator._conn, conn)
         self.assertEqual(self.coordinator.data.state.error_code, 8)
+
+    async def test_invalid_refusal_keeps_session(self) -> None:
+        conn = self._refusing(PROTOCOL.CODE_INVALID)
+        with self.assertRaises(COORDINATOR.HomeAssistantError) as ctx:
+            await self.coordinator.async_set_work_mode(PROTOCOL.WORK_MODE_WAVE)
+        self.assertEqual(ctx.exception.translation_key, "refused")
+        self.assertIs(self.coordinator._conn, conn)
+
+    async def test_token_failure_closes_session(self) -> None:
+        conn = self._refusing(PROTOCOL.CODE_TOKEN_FAIL)
+        with self.assertRaises(COORDINATOR.HomeAssistantError):
+            await self.coordinator.async_set_work_mode(PROTOCOL.WORK_MODE_WAVE)
+        self.assertIsNone(self.coordinator._conn)
+        self.assertFalse(conn.is_connected)
+
+    async def test_timeout_closes_session(self) -> None:
+        conn = FakeConnection(self.coordinator)
+        self._publish(conn)
+
+        async def set_work_mode(work_mode, **levels):
+            raise CLIENT.PumpTimeout("no answer")
+
+        conn.async_set_work_mode = set_work_mode
+        with self.assertRaises(COORDINATOR.HomeAssistantError) as ctx:
+            await self.coordinator.async_set_work_mode(PROTOCOL.WORK_MODE_WAVE)
+        self.assertEqual(ctx.exception.translation_key, "no_response")
+        self.assertIsNone(self.coordinator._conn)
+
+    async def test_settings_refusal_keeps_session(self) -> None:
+        conn = FakeConnection(self.coordinator)
+        self._publish(conn)
+        frame = PROTOCOL.Frame(
+            device_type=2,
+            cmd=PROTOCOL.CMD_SETTINGS,
+            code=PROTOCOL.CODE_FAIL,
+            request_state=PROTOCOL.REQUEST_STATE_REPLY,
+            payload=b"",
+            raw=b"",
+        )
+
+        async def set_settings(settings):
+            raise CLIENT.PumpCommandError(frame)
+
+        conn.async_set_settings = set_settings
+        with self.assertRaises(COORDINATOR.HomeAssistantError) as ctx:
+            await self.coordinator.async_update_settings(dormancy=1)
+        self.assertEqual(ctx.exception.translation_key, "refused")
+        self.assertIs(self.coordinator._conn, conn)
 
 
 async def _noop() -> None:

@@ -37,7 +37,7 @@ SG-2500-SP1w21:
 | Feed end time | timestamp | Relative “in N minutes”; unknown outside Feed |
 | Estimated power | sensor | Flow/Wave table lookup; 0 W for off/Feed/Pause |
 | Wave period | diagnostic sensor | Full-cycle seconds; from the SG series manual (SG2000–SG9000), SG series models only, verified on SG2500 |
-| Problem | binary sensor | `errorCode != 0` |
+| Problem | binary sensor | `errorCode != 0`; updated at once by the pump's alarm report (cmd 48) and by each state report |
 | Error code | diagnostic sensor | `errorCode` |
 | Screen sleep, Button lock, Buzzer | config switches | cmd 34 |
 | Alarm sensitivity, Pause timeout | config selects | cmd 34 |

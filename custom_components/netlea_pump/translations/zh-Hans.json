@@ -119,5 +119,22 @@
         "name": "故障"
       }
     }
+  },
+  "exceptions": {
+    "cannot_connect": {
+      "message": "无法连接 {name}。请检查设备是否通电并在蓝牙范围内。"
+    },
+    "no_response": {
+      "message": "{name} 没有响应。"
+    },
+    "disconnected": {
+      "message": "{name} 已断开连接，下次操作时会重新连接。"
+    },
+    "alarm": {
+      "message": "{name} 存在报警，拒绝了该操作。请查看“故障”和“错误代码”实体。"
+    },
+    "refused": {
+      "message": "{name} 拒绝了该操作。"
+    }
   }
 }

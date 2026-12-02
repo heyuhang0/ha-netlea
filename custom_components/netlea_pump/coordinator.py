@@ -9,7 +9,7 @@ import time
 from collections.abc import Callable, Coroutine
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
-from typing import Any, NoReturn
+from typing import Any
 
 from homeassistant.components import bluetooth
 from homeassistant.config_entries import ConfigEntry
@@ -34,6 +34,8 @@ from .pump_client import (
     PumpConnection,
     PumpError,
     PumpNotConnected,
+    PumpProtocolError,
+    PumpTimeout,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -311,16 +313,6 @@ class NetleaPumpCoordinator(DataUpdateCoordinator[PumpData]):
             PumpError(f"{self.device_name} disconnected")
         )
 
-    async def _async_require_session(self, conn: PumpConnection) -> None:
-        """Raise if the session used for an awaited command is no longer live."""
-        if self._session_is_live(conn):
-            return
-        self._mark_disconnected()
-        await self._async_close()
-        raise HomeAssistantError(
-            f"{self.device_name}: disconnected after command"
-        )
-
     async def _async_require_poll_session(
         self, conn: PumpConnection, cause: Exception | None = None
     ) -> None:
@@ -348,58 +340,60 @@ class NetleaPumpCoordinator(DataUpdateCoordinator[PumpData]):
 
     # -- command execution ------------------------------------------------
 
+    def _command_error(self, err: Exception) -> HomeAssistantError:
+        """A translated error for a failed command."""
+        if isinstance(err, PumpCommandError) and err.code == p.CODE_ALARM:
+            key = "alarm"
+        elif isinstance(err, PumpCommandError) and err.code != p.CODE_TOKEN_FAIL:
+            key = "refused"
+        elif isinstance(err, UpdateFailed):
+            key = "cannot_connect"
+        elif isinstance(err, PumpTimeout | PumpProtocolError):
+            key = "no_response"
+        else:
+            key = "disconnected"
+        return HomeAssistantError(
+            translation_domain=DOMAIN,
+            translation_key=key,
+            translation_placeholders={"name": self.device_name},
+        )
+
     async def _async_execute(
         self, action: Callable[[PumpConnection], Coroutine[Any, Any, None]]
     ) -> None:
+        """Run a command.
+
+        Refused by the pump (codes 1, 2, 3): the link is fine, so keep the
+        session and publish what the pump reported. Anything else (link
+        loss, no answer, malformed reply, token rejected): close the session;
+        the next action reconnects.
+        """
         async with self._lock:
-            await self._async_ensure_connected()
+            try:
+                await self._async_ensure_connected()
+            except UpdateFailed as err:
+                raise self._command_error(err) from err
             assert self._conn is not None
             conn = self._conn
             try:
                 await action(conn)
-            except PumpNotConnected as err:
+            except PumpError as err:
+                refused = (
+                    isinstance(err, PumpCommandError)
+                    and err.code != p.CODE_TOKEN_FAIL
+                )
+                if refused and self._session_is_live(conn):
+                    self._publish_snapshot(conn)
+                else:
+                    self._mark_disconnected()
+                    await self._async_close()
+                raise self._command_error(err) from err
+
+            if not self._session_is_live(conn):
                 self._mark_disconnected()
                 await self._async_close()
-                raise HomeAssistantError(f"{self.device_name}: {err}") from err
-            except PumpCommandError as err:
-                await self._async_rejected(conn, err)
-            except PumpError as err:
-                await self._async_close()
-                raise HomeAssistantError(f"{self.device_name}: {err}") from err
-
-            await self._async_require_session(conn)
-            if conn.state is None:
-                try:
-                    await conn.async_query_state()
-                except PumpError as err:
-                    if not self._session_is_live(conn):
-                        await self._async_require_session(conn)
-                    raise HomeAssistantError(
-                        f"{self.device_name}: {err}"
-                    ) from err
-                await self._async_require_session(conn)
+                raise self._command_error(PumpNotConnected("disconnected"))
             self._publish_snapshot(conn)
-
-    async def _async_rejected(
-        self, conn: PumpConnection, err: PumpCommandError
-    ) -> NoReturn:
-        """The pump answered and refused the command; the link is fine.
-
-        Keep the session and read the state now, so a fault the pump has not
-        pushed (it refuses commands with code 2 while alarmed) shows up at
-        once instead of at the next poll.
-        """
-        try:
-            await conn.async_query_state()
-        except PumpError:
-            pass
-        if self._session_is_live(conn):
-            self._publish_snapshot(conn)
-        if err.code == p.CODE_ALARM:
-            raise HomeAssistantError(
-                f"{self.device_name}: the pump reports an alarm and refused the command"
-            ) from err
-        raise HomeAssistantError(f"{self.device_name}: {err}") from err
 
     async def async_turn_on(self) -> None:
         levels = self._levels()
@@ -452,23 +446,8 @@ class NetleaPumpCoordinator(DataUpdateCoordinator[PumpData]):
         await self._async_choose(self.is_feeding, feeding_level=feeding_level)
 
     async def async_update_settings(self, **changes: Any) -> None:
-        async with self._lock:
-            await self._async_ensure_connected()
-            assert self._conn is not None
-            conn = self._conn
-            try:
-                current = conn.settings or await conn.async_query_settings()
-                updated = dataclasses.replace(current, **changes)
-                await conn.async_set_settings(updated)
-            except PumpNotConnected as err:
-                self._mark_disconnected()
-                await self._async_close()
-                raise HomeAssistantError(f"{self.device_name}: {err}") from err
-            except PumpCommandError as err:
-                await self._async_rejected(conn, err)
-            except PumpError as err:
-                await self._async_close()
-                raise HomeAssistantError(f"{self.device_name}: {err}") from err
+        async def write(conn: PumpConnection) -> None:
+            current = conn.settings or await conn.async_query_settings()
+            await conn.async_set_settings(dataclasses.replace(current, **changes))
 
-            await self._async_require_session(conn)
-            self._publish_snapshot(conn)
+        await self._async_execute(write)

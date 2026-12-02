@@ -394,17 +394,6 @@ def parse_schedules(payload: bytes) -> list[ScheduleSlot]:
     return slots
 
 
-def parse_alarm(payload: bytes) -> dict[str, int]:
-    """Parse `fun 48` alarm payload."""
-    return {
-        "device_type": payload[0] if len(payload) > 0 else 0,
-        "error_code": payload[1] if len(payload) > 1 else 0,
-        "reserve1": payload[2] if len(payload) > 2 else 0,
-        "reserve2": payload[3] if len(payload) > 3 else 0,
-        "reserve3": payload[4] if len(payload) > 4 else 0,
-    }
-
-
 def parse_pause_notice(payload: bytes) -> dict[str, int]:
     """Parse `fun 49` pause notice. pauseTime is uint32 LE seconds."""
     return {

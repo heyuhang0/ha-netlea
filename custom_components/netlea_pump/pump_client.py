@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import dataclasses
 import logging
 from collections.abc import Callable
 from datetime import datetime, timezone
@@ -77,7 +78,6 @@ class PumpConnection:
         self.state_received_at: datetime | None = None
         self.settings: p.PumpSettings | None = None
         self.schedules: list[p.ScheduleSlot] | None = None
-        self.last_alarm: dict[str, int] | None = None
         self.last_pause_notice: dict[str, int] | None = None
 
     @property
@@ -197,8 +197,7 @@ class PumpConnection:
                 except ValueError:
                     _LOGGER.warning("bad schedules payload: %s", frame.payload.hex(" "))
             elif frame.cmd == p.CMD_ALARM:
-                self.last_alarm = p.parse_alarm(frame.payload)
-                self._notify_listeners("alarm")
+                self._handle_alarm(frame.payload)
             elif frame.cmd == p.CMD_PAUSE_NOTICE:
                 self.last_pause_notice = p.parse_pause_notice(frame.payload)
                 self._notify_listeners("pause_notice")
@@ -212,6 +211,22 @@ class PumpConnection:
         future = self._pending.pop(frame.cmd, None)
         if future is not None and not future.done():
             future.set_result(frame)
+
+    def _handle_alarm(self, payload: bytes) -> None:
+        """An alarm report (fun 48) updates the state's errorCode.
+
+        The pump pushes it the moment a fault starts or clears, while the
+        state report only carries the code when it is next read. Both write
+        the same field, in arrival order, so the last thing the pump said
+        wins. The feed deadline keeps its own receipt time.
+        """
+        if len(payload) < 2:
+            _LOGGER.warning("bad alarm payload: %s", payload.hex(" "))
+            return
+        if self.state is None:
+            return
+        self.state = dataclasses.replace(self.state, error_code=payload[1])
+        self._notify_listeners("state")
 
     # -- request/response --------------------------------------------------
 
@@ -350,11 +365,12 @@ class PumpConnection:
         return self.settings if self.settings is not None else parsed
 
     async def _control(self, **changes: Any) -> None:
-        """Send a control write.
+        """Send a control write, then always read the state.
 
-        The app treats control as fire-and-forget. We wait briefly for an ack
-        so a device-reported error can surface, then require either that ack or
-        a successful state read as confirmation.
+        The app treats control as fire-and-forget. We wait briefly for the
+        ack, read the state whatever the ack said (so a refusal such as an
+        alarm is published with the state that explains it), then raise if
+        the pump refused, or if there was neither an ack nor a state reply.
         """
         changes.setdefault("restore_act_time", 0x0202)
         frame = self._frame(
@@ -371,20 +387,20 @@ class PumpConnection:
             raise PumpNotConnected(str(err)) from err
         finally:
             self._drop_pending(p.CMD_CONTROL, future)
-        if result is not None and result.code != p.CODE_SUCCESS:
-            raise PumpCommandError(result)
 
         # The device normally pushes a fun 33 report right after the ack.
         await asyncio.sleep(0.2)
         try:
             await self.async_query_state()
+            state_read = True
         except PumpError:
-            if not self.is_connected:
-                raise PumpNotConnected("disconnected after command") from None
-            if result is None:
-                raise PumpTimeout(
-                    "command was not acknowledged and state could not be read"
-                ) from None
+            state_read = False
+        if not self.is_connected:
+            raise PumpNotConnected("disconnected after command")
+        if result is not None and result.code != p.CODE_SUCCESS:
+            raise PumpCommandError(result)
+        if result is None and not state_read:
+            raise PumpTimeout("command was not acknowledged and state could not be read")
 
     def _require_state(self) -> p.PumpState:
         if self.state is None:
