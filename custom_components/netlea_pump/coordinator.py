@@ -232,6 +232,16 @@ class NetleaPumpCoordinator(DataUpdateCoordinator[PumpData]):
             PumpError(f"{self.device_name} disconnected")
         )
 
+    async def _async_require_session(self, conn: PumpConnection) -> None:
+        """Raise if the session used for an awaited operation is no longer live."""
+        if conn is self._conn and conn.is_connected:
+            return
+        self._mark_disconnected()
+        await self._async_close()
+        raise HomeAssistantError(
+            f"{self.device_name}: disconnected after command"
+        )
+
     @callback
     def _handle_push(self, _reason: str) -> None:
         conn = self._conn
@@ -266,31 +276,16 @@ class NetleaPumpCoordinator(DataUpdateCoordinator[PumpData]):
                 await self._async_close()
                 raise HomeAssistantError(f"{self.device_name}: {err}") from err
 
-            if not conn.is_connected:
-                self._mark_disconnected()
-                await self._async_close()
-                raise HomeAssistantError(
-                    f"{self.device_name}: disconnected after command"
-                )
+            await self._async_require_session(conn)
 
             state = conn.state
             if state is None:
                 try:
                     state = await conn.async_query_state()
-                except PumpError as err:
-                    if not conn.is_connected:
-                        self._mark_disconnected()
-                        await self._async_close()
-                        raise HomeAssistantError(
-                            f"{self.device_name}: disconnected after command"
-                        ) from err
+                except PumpError:
+                    await self._async_require_session(conn)
                     state = self._state
-            if not conn.is_connected:
-                self._mark_disconnected()
-                await self._async_close()
-                raise HomeAssistantError(
-                    f"{self.device_name}: disconnected after command"
-                )
+            await self._async_require_session(conn)
             if state is not None:
                 self._record_state(state)
             if self._state is None:
@@ -338,13 +333,19 @@ class NetleaPumpCoordinator(DataUpdateCoordinator[PumpData]):
         async with self._lock:
             await self._async_ensure_connected()
             assert self._conn is not None
+            conn = self._conn
             try:
-                current = self._settings or await self._conn.async_query_settings()
+                current = self._settings or await conn.async_query_settings()
                 updated = dataclasses.replace(current, **changes)
-                await self._conn.async_set_settings(updated)
+                await conn.async_set_settings(updated)
+            except PumpNotConnected as err:
+                self._mark_disconnected()
+                await self._async_close()
+                raise HomeAssistantError(f"{self.device_name}: {err}") from err
             except PumpError as err:
                 await self._async_close()
                 raise HomeAssistantError(f"{self.device_name}: {err}") from err
+            await self._async_require_session(conn)
             self._settings = updated
             if self._state is None:
                 return
