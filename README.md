@@ -74,13 +74,12 @@ python3 -m unittest discover -s tests -v
 ```
 
 The tests cover the generated catalog, model detection, capability ranges,
-power policy, and the SG-2500 wave-period mapping. They do not require
-Home Assistant or Bluetooth hardware.
+power policy, and the manual-verified wave-period conversion. They do not
+require Home Assistant or Bluetooth hardware.
 
 ## Notes
 
-- The period mapping (1.2–12.0 s full cycle) is from the SG-2500-SP1w21 manual;
-  other models expose the raw wave level, as the app does.
+- Wave period seconds are from the SG-2500-SP1w21 manual and have only been
+  verified on this model. Every model exposes the raw wave period level.
 - The integration uses the app's link handshake and control frame layout. The
   read path and the control frame format have been validated against the pump.
-- The pump must never run dry. Keep it submerged or plumbed during testing.

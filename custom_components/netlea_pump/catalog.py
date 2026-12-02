@@ -37,9 +37,9 @@ WAVE_PATTERN_KEYS: dict[int, str] = {
     3: "turbulence",
 }
 
-# The app config stores only the raw wave level. The manual's 0.6–6.0 s is the
-# half-cycle for SG-2500-SP1w21; the full cycle is 1.2–12.0 s.
-WAVE_PERIOD_SPECS: dict[str, tuple[int, int, float, float]] = {
+# Manual-verified wave period conversions. The app config stores only the raw
+# wave level; add a model here only after verifying its manual.
+VERIFIED_WAVE_PERIODS: dict[str, tuple[int, int, float, float]] = {
     "SG-2500-SP1w21": (1, 30, 1.2, 12.0),
 }
 
@@ -152,7 +152,7 @@ class PumpCapabilities:
             feed_minutes=feed_minutes,
             feed_default_level=feed_default,
             has_purge=bool(raw.get("paiqi")),
-            wave_period_spec=WAVE_PERIOD_SPECS.get(model.name),
+            wave_period_spec=VERIFIED_WAVE_PERIODS.get(model.name),
         )
 
     @property
