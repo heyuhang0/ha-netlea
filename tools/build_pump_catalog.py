@@ -42,9 +42,8 @@ def main() -> None:
     parser.add_argument(
         "--source",
         type=Path,
-        default=Path(
-            "archive/apk/assets/apps/__UNI__F9AC1FD/www/static/app/BasePairData.json"
-        ),
+        required=True,
+        help="Path to the app's BasePairData.json",
     )
     parser.add_argument(
         "--output",

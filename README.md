@@ -64,7 +64,7 @@ Feed and Pause are feed pauses: the pump is stopped.
 `BasePairData.json`. Regenerate it from an extracted APK with:
 
 ```bash
-python3 tools/build_pump_catalog.py
+python3 tools/build_pump_catalog.py --source /path/to/BasePairData.json
 ```
 
 ## Tests
