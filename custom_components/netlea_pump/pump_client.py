@@ -307,18 +307,19 @@ class PumpConnection:
     async def async_query_state(self) -> p.PumpState:
         frame = await self._request(self._frame(p.CMD_QUERY_STATE), p.CMD_QUERY_STATE)
         try:
-            self.state = p.parse_state(frame.payload)
+            parsed = p.parse_state(frame.payload)
         except ValueError as err:
             raise PumpError(f"invalid state reply: {err}") from err
-        return self.state
+        # _handle_frame owns the cache; a newer report may have advanced it.
+        return self.state if self.state is not None else parsed
 
     async def async_query_settings(self) -> p.PumpSettings:
         frame = await self._request(self._frame(p.CMD_SETTINGS), p.CMD_SETTINGS)
         try:
-            self.settings = p.parse_settings(frame.payload)
+            parsed = p.parse_settings(frame.payload)
         except ValueError as err:
             raise PumpError(f"invalid settings reply: {err}") from err
-        return self.settings
+        return self.settings if self.settings is not None else parsed
 
     async def _control(self, **changes: Any) -> None:
         """Send a control write.

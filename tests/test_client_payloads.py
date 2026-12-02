@@ -117,6 +117,46 @@ class ClientPayloadTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(CLIENT.PumpError):
             await client.async_query_settings()
 
+    async def test_query_does_not_overwrite_newer_report(self) -> None:
+        client = CLIENT.PumpConnection("fake", "Test Pump")
+
+        def state_payload(is_on: int) -> bytes:
+            return bytes(
+                [0, 0, is_on, 0, 0, 0, 0, 1, 1, 1, 1, 0, 0, 0, 0, 0]
+            )
+
+        reply = PROTOCOL.build_frame(
+            PROTOCOL.CMD_QUERY_STATE, state_payload(1), device_type=2
+        )
+        report = PROTOCOL.build_frame(
+            PROTOCOL.CMD_QUERY_STATE, state_payload(0), device_type=2
+        )
+        client._on_notify(None, bytearray(reply + report))
+
+        async def fake_request(*args, **kwargs):
+            return PROTOCOL.parse_frame(reply)
+
+        client._request = fake_request
+        state = await client.async_query_state()
+        self.assertFalse(state.is_on)
+        self.assertFalse(client.state.is_on)
+
+        settings_reply = PROTOCOL.build_frame(
+            PROTOCOL.CMD_SETTINGS, bytes([0, 1, 0, 3, 0, 0, 0, 0]), device_type=2
+        )
+        settings_report = PROTOCOL.build_frame(
+            PROTOCOL.CMD_SETTINGS, bytes([1, 0, 1, 1, 2, 0, 0, 0]), device_type=2
+        )
+        client._on_notify(None, bytearray(settings_reply + settings_report))
+
+        async def fake_settings_request(*args, **kwargs):
+            return PROTOCOL.parse_frame(settings_reply)
+
+        client._request = fake_settings_request
+        settings = await client.async_query_settings()
+        self.assertEqual(settings.dormancy, 1)
+        self.assertEqual(client.settings.dormancy, 1)
+
 
 if __name__ == "__main__":
     unittest.main()
