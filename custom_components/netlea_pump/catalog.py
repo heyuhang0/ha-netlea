@@ -73,11 +73,10 @@ class LevelSpec:
     """A gear/level list from a pump config."""
 
     indices: tuple[int, ...]
-    default: int
     power: Mapping[int, float]
 
     @classmethod
-    def from_config(cls, config: Mapping[str, Any] | None, index_key: str) -> "LevelSpec | None":
+    def from_config(cls, config: Mapping[str, Any] | None) -> "LevelSpec | None":
         if not config:
             return None
         items = config.get("list") or []
@@ -94,13 +93,7 @@ class LevelSpec:
         if not indices:
             return None
         ordered = tuple(sorted(set(indices)))
-        try:
-            default = int(config.get(index_key, ordered[0]))
-        except (TypeError, ValueError):
-            default = ordered[0]
-        if default not in ordered:
-            default = ordered[0]
-        return cls(indices=ordered, default=default, power=power)
+        return cls(indices=ordered, power=power)
 
     @property
     def min_index(self) -> int:
@@ -128,11 +121,9 @@ class PumpCapabilities:
         cls, model: PumpModel, config: Mapping[str, Any] | None
     ) -> "PumpCapabilities":
         raw = config or {}
-        flow = LevelSpec.from_config(
-            raw.get("hengliu") or raw.get("dangwei"), "gearIndex"
-        )
+        flow = LevelSpec.from_config(raw.get("hengliu") or raw.get("dangwei"))
         wave_config = raw.get("zaolang")
-        wave = LevelSpec.from_config(wave_config, "gearIndex")
+        wave = LevelSpec.from_config(wave_config)
 
         patterns = _wave_patterns(wave_config)
         if wave is None:

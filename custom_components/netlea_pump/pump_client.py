@@ -387,8 +387,6 @@ class PumpConnection:
         self, work_mode: int, *, feeding_level: int | None = None
     ) -> None:
         state = self._state_or_default()
-        if work_mode == p.WORK_MODE_FEED and feeding_level is None:
-            feeding_level = state.feeding_level or 2
         if feeding_level is None:
             feeding_level = state.feeding_level
         await self._control(

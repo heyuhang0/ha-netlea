@@ -29,7 +29,7 @@ from .const import (
     DEFAULT_POLL_INTERVAL,
     DOMAIN,
 )
-from .pump_client import PumpConnection, PumpError
+from .pump_client import PumpConnection, PumpError, PumpNotConnected
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -156,12 +156,26 @@ class NetleaPumpCoordinator(DataUpdateCoordinator[PumpData]):
                 raise UpdateFailed(f"{self.device_name}: {err}") from err
             try:
                 self._settings = await self._conn.async_query_settings()
+            except PumpNotConnected as err:
+                await self._async_close()
+                raise UpdateFailed(
+                    f"{self.device_name}: disconnected while reading settings"
+                ) from err
             except PumpError:
                 # Keep the last known settings; state control still works.
-                pass
+                if self._conn is None or not self._conn.is_connected:
+                    await self._async_close()
+                    raise UpdateFailed(
+                        f"{self.device_name}: disconnected while reading settings"
+                    ) from None
+            if self._conn is None or not self._conn.is_connected:
+                await self._async_close()
+                raise UpdateFailed(
+                    f"{self.device_name}: disconnected while reading settings"
+                )
             # A notification may have arrived while settings were being read;
             # publish the latest state, not the earlier poll result.
-            latest = self._conn.state if self._conn is not None else None
+            latest = self._conn.state
             if latest is not None:
                 state = latest
             self._record_state(state)
