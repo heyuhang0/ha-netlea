@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+import dataclasses
 import importlib.util
 import sys
 import types
@@ -485,6 +487,65 @@ class CoordinatorTests(unittest.IsolatedAsyncioTestCase):
             await self.coordinator.async_update_settings(dormancy=1)
         self.assertEqual(ctx.exception.translation_key, "refused")
         self.assertIs(self.coordinator._conn, conn)
+
+    def _pump_like(self, conn: FakeConnection) -> asyncio.Event:
+        """The first mode write waits for the returned event; every write
+        then reports the state the pump would (mode and levels applied)."""
+        release = asyncio.Event()
+
+        async def set_work_mode(work_mode, **levels):
+            conn.work_mode_calls.append((work_mode, levels))
+            if len(conn.work_mode_calls) == 1:
+                await release.wait()
+            conn.state = dataclasses.replace(
+                conn.state, is_on=True, work_mode=work_mode, **levels
+            )
+
+        conn.async_set_work_mode = set_work_mode
+        return release
+
+    async def test_flow_level_during_pending_switch_to_flow(self) -> None:
+        conn = FakeConnection(self.coordinator)
+        conn.state = PROTOCOL.PumpState(
+            is_on=True, work_mode=PROTOCOL.WORK_MODE_WAVE, grade=3, wave_level=5
+        )
+        self._publish(conn)
+        release = self._pump_like(conn)
+
+        switch = asyncio.create_task(
+            self.coordinator.async_set_work_mode(PROTOCOL.WORK_MODE_CONSTANT)
+        )
+        await asyncio.sleep(0)
+        level = asyncio.create_task(self.coordinator.async_set_flow_level(4))
+        await asyncio.sleep(0)
+        release.set()
+        await asyncio.gather(switch, level)
+
+        modes = [mode for mode, _ in conn.work_mode_calls]
+        self.assertEqual(modes, [PROTOCOL.WORK_MODE_CONSTANT] * 2)
+        self.assertEqual(conn.work_mode_calls[1][1]["grade"], 4)
+        self.assertEqual(self.coordinator.data.state.work_mode, PROTOCOL.WORK_MODE_CONSTANT)
+
+    async def test_wave_level_during_pending_switch_to_wave(self) -> None:
+        conn = FakeConnection(self.coordinator)
+        conn.state = PROTOCOL.PumpState(
+            is_on=True, work_mode=PROTOCOL.WORK_MODE_CONSTANT, grade=3, wave_level=1
+        )
+        self._publish(conn)
+        release = self._pump_like(conn)
+
+        switch = asyncio.create_task(
+            self.coordinator.async_set_work_mode(PROTOCOL.WORK_MODE_WAVE)
+        )
+        await asyncio.sleep(0)
+        level = asyncio.create_task(self.coordinator.async_set_wave_level(9))
+        await asyncio.sleep(0)
+        release.set()
+        await asyncio.gather(switch, level)
+
+        self.assertEqual(conn.work_mode_calls[-1], (PROTOCOL.WORK_MODE_WAVE, conn.work_mode_calls[-1][1]))
+        self.assertEqual(conn.work_mode_calls[-1][1]["wave_level"], 9)
+        self.assertEqual(self.coordinator.selected_wave_level, 9)
 
 
 async def _noop() -> None:

@@ -19,3 +19,35 @@ jobs:
           python-version: "3.14"
       - name: Run
         run: python -m unittest discover -s tests -v
+
+  import:
+    name: Imports on the minimum Home Assistant (2026.11.0)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+      - name: Install Home Assistant and the Bluetooth stack
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install 'homeassistant==2026.11.0'
+          python - > requirements.txt <<'PY'
+          import json, pathlib, homeassistant.components as c
+          root = pathlib.Path(c.__file__).parent
+          for name in ("bluetooth", "bluetooth_adapters", "usb"):
+              manifest = root / name / "manifest.json"
+              if manifest.exists():
+                  print("\n".join(json.loads(manifest.read_text()).get("requirements", [])))
+          PY
+          python -m pip install -r requirements.txt \
+            -c "$(python -c 'import homeassistant, pathlib; print(pathlib.Path(homeassistant.__file__).parent / "package_constraints.txt")')"
+      - name: Import every module
+        run: |
+          python - <<'PY'
+          import importlib
+          for module in ("", ".config_flow", ".coordinator", ".switch", ".select",
+                         ".number", ".sensor", ".binary_sensor"):
+              importlib.import_module("custom_components.netlea_pump" + module)
+          print("all modules import on Home Assistant 2026.11.0")
+          PY

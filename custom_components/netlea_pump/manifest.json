@@ -9,6 +9,9 @@
       "service_uuid": "0000fffa-0000-1000-8000-00805f9b34fb"
     }
   ],
+  "categories": [
+    "pets"
+  ],
   "codeowners": [
     "@heyuhang0"
   ],
@@ -23,5 +26,5 @@
   "requirements": [
     "bleak-retry-connector>=3.6.0"
   ],
-  "version": "0.3.0"
+  "version": "0.3.1"
 }
