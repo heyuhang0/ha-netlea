@@ -87,6 +87,9 @@
           "9h": "9小时",
           "10h": "10小时"
         }
+      },
+      "feed_duration": {
+        "name": "喂食时长"
       }
     },
     "number": {
@@ -95,9 +98,6 @@
       },
       "wave_period_level": {
         "name": "造浪周期档位"
-      },
-      "feed_duration": {
-        "name": "喂食时长"
       }
     },
     "sensor": {

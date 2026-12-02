@@ -5,8 +5,8 @@
 Local Bluetooth integration for Netlea / Aqua Time pumps, ported from the Netlea
 Smart app's model catalog and Sky `0x5A` BLE protocol.
 
-The integration supports the **57 pump models** present in the app's pump
-catalog. Model detection uses the advertised BLE name, exactly like the app:
+The integration supports the **25 WiFi-flag pump models** present in the app's
+pump catalog. Model detection uses the advertised BLE name, exactly like the app:
 name → catalog entry → `sysConfigId` → pump config. Capabilities (Flow, Wave,
 Feed, Pause, gear ranges, wave patterns, feed times, power table) come from that
 per-model config.
@@ -33,10 +33,10 @@ SG-2500-SP1w21:
 | Mode | select | Flow, Wave, Feed, Pause |
 | Flow level | number | Shared `grade`: Flow level and Wave peak flow |
 | Wave period level | number | Raw `waveLevel` |
-| Feed duration | number | Stores the duration; selecting Mode = Feed starts it |
+| Feed duration | select | Exact model durations; selecting Mode = Feed starts it |
 | Feed end time | timestamp | Relative “in N minutes”; unknown outside Feed |
 | Estimated power | sensor | Flow/Wave table lookup; 0 W for off/Feed/Pause |
-| Wave period | diagnostic sensor | Full-cycle seconds; from the SG series manual (SG2000–SG9000), verified on SG2500 |
+| Wave period | diagnostic sensor | Full-cycle seconds; from the SG series manual (SG2000–SG9000), SG series models only, verified on SG2500 |
 | Problem | binary sensor | `errorCode != 0` |
 | Error code | diagnostic sensor | `errorCode` |
 | Screen sleep, Button lock, Buzzer | config switches | cmd 34 |
@@ -80,8 +80,8 @@ Assistant or Bluetooth hardware.
 ## Notes
 
 - Wave period seconds are from the SG series manual (1.2–12.0 s full cycle;
-  the manual covers SG2000–SG9000) and apply to all pump models; this has only
-  been verified on SG2500. The raw wave period level remains available for
+  the manual covers SG2000–SG9000) and apply to the SG series models; this has
+  only been verified on SG2500. The raw wave period level remains available for
   every model.
 - The integration uses the app's link handshake and control frame layout. The
   read path and the control frame format have been validated against the pump.

@@ -44,9 +44,10 @@ class CatalogTests(unittest.TestCase):
         assert self.capabilities is not None
 
     def test_catalog_is_pump_only(self) -> None:
-        self.assertEqual(len(self.catalog.models), 57)
-        self.assertEqual(len(self.catalog.configs), 44)
+        self.assertEqual(len(self.catalog.models), 25)
+        self.assertEqual(len(self.catalog.configs), 19)
         self.assertTrue(all(model.product_id == 2 for model in self.catalog.models))
+        self.assertTrue(all(model.wifi_flag == "1" for model in self.catalog.models))
 
     def test_detection_uses_app_substring_order(self) -> None:
         self.assertEqual(self.model.sys_config_id, 138)
@@ -70,15 +71,30 @@ class CatalogTests(unittest.TestCase):
         )
 
     def test_wave_period_mapping(self) -> None:
+        self.assertTrue(self.capabilities.supports_wave_period)
+        nl_model = self.catalog.detect_model("NL-C2500s-S1w21")
+        self.assertIsNotNone(nl_model)
+        nl_capabilities = self.catalog.capabilities(nl_model)
+        assert nl_capabilities is not None
+        self.assertFalse(nl_capabilities.supports_wave_period)
+        self.assertIsNone(nl_capabilities.wave_period_seconds(1))
+
         self.assertAlmostEqual(self.capabilities.wave_period_seconds(1), 1.2)
         self.assertAlmostEqual(self.capabilities.wave_period_seconds(15), 6.4137931)
         self.assertAlmostEqual(self.capabilities.wave_period_seconds(30), 12.0)
         self.assertIsNone(self.capabilities.wave_period_seconds(31))
 
+        supported = 0
         for model in self.catalog.models:
             capabilities = self.catalog.capabilities(model)
             self.assertIsNotNone(capabilities)
             assert capabilities is not None and capabilities.wave is not None
+            if not capabilities.supports_wave_period:
+                self.assertIsNone(
+                    capabilities.wave_period_seconds(capabilities.wave.min_index)
+                )
+                continue
+            supported += 1
             self.assertAlmostEqual(
                 capabilities.wave_period_seconds(capabilities.wave.min_index),
                 1.2,
@@ -87,6 +103,7 @@ class CatalogTests(unittest.TestCase):
                 capabilities.wave_period_seconds(capabilities.wave.max_index),
                 12.0,
             )
+        self.assertGreater(supported, 0)
 
     def test_power_mode_policy(self) -> None:
         state = PROTOCOL.PumpState(

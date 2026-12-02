@@ -60,6 +60,10 @@ def main() -> None:
     for model in data["equSysVos"]:
         if _product_id(model) != PUMP_PRODUCT_ID:
             continue
+        if str(model.get("wifiFlag")) != "1":
+            # The link handshake is the WiFi-flag variant. Models without it
+            # are not supported by this integration.
+            continue
         models.append(_compact_model(model))
         sys_config_ids.add(int(model["sysConfigId"]))
 

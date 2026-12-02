@@ -277,6 +277,7 @@ def _placeholders(
         parts.append(
             f"Wave {capabilities.wave.min_index}–{capabilities.wave.max_index}"
         )
+    if capabilities.supports_wave_period:
         parts.append(
             f"Wave period {WAVE_PERIOD_MIN_SECONDS:g}–"
             f"{WAVE_PERIOD_MAX_SECONDS:g} s"

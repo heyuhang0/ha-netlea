@@ -88,6 +88,8 @@ class NetleaPumpCoordinator(DataUpdateCoordinator[PumpData]):
         self._settings: p.PumpSettings | None = None
         self._state: p.PumpState | None = None
         self._feed_end_time: datetime | None = None
+        self._feed_active = False
+        self._feed_remaining: int | None = None
 
     # -- convenience state ------------------------------------------------
 
@@ -114,41 +116,32 @@ class NetleaPumpCoordinator(DataUpdateCoordinator[PumpData]):
     @property
     def feed_end_time(self) -> datetime | None:
         """Anchored end of the active feed pause, or None when not feeding."""
-        state = self.state
-        if (
-            state is None
-            or not state.is_on
-            or state.work_mode != p.WORK_MODE_FEED
-            or state.remain_feeding_seconds <= 0
-            or self._feed_end_time is None
-            or self._feed_end_time <= dt_util.now(timezone.utc)
-        ):
+        if not self._feed_active or self._feed_end_time is None:
+            return None
+        if self._feed_end_time <= dt_util.now(timezone.utc):
             return None
         return self._feed_end_time
 
     def _record_state(self, state: p.PumpState) -> None:
-        """Store state and anchor/refresh the feed deadline on real reports."""
+        """Store state and set the feed deadline from each distinct report."""
         self._state = state
-        now = dt_util.now(timezone.utc)
         if (
             not state.is_on
             or state.work_mode != p.WORK_MODE_FEED
             or state.remain_feeding_seconds <= 0
         ):
+            self._feed_active = False
             self._feed_end_time = None
+            self._feed_remaining = None
             return
 
-        if self._feed_end_time is None:
-            self._feed_end_time = now + timedelta(
-                seconds=state.remain_feeding_seconds
-            )
-            return
-
-        expected_remaining = (self._feed_end_time - now).total_seconds()
         reported = state.remain_feeding_seconds
-        if reported > expected_remaining + 5 or abs(expected_remaining - reported) > 30:
-            # A new feed started or the pump's countdown jumped.
-            self._feed_end_time = now + timedelta(seconds=reported)
+        if not self._feed_active or reported != self._feed_remaining:
+            self._feed_end_time = dt_util.now(timezone.utc) + timedelta(
+                seconds=reported
+            )
+            self._feed_remaining = reported
+            self._feed_active = True
 
     # -- coordinator lifecycle --------------------------------------------
 
@@ -197,6 +190,9 @@ class NetleaPumpCoordinator(DataUpdateCoordinator[PumpData]):
 
     async def _async_close(self) -> None:
         conn, self._conn = self._conn, None
+        self._feed_active = False
+        self._feed_end_time = None
+        self._feed_remaining = None
         if conn is not None:
             await conn.async_disconnect()
 

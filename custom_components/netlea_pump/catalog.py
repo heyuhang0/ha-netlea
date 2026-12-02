@@ -38,10 +38,19 @@ WAVE_PATTERN_KEYS: dict[int, str] = {
 }
 
 # The SG series manual (SG2000–SG9000) gives 0.6–6.0 s half-cycle, i.e.
-# 1.2–12.0 s full cycle across the wave level range. Apply the same range to
-# all pump models; verified on SG2500.
+# 1.2–12.0 s full cycle across the wave level range. The manual covers these
+# series; the conversion has only been verified on SG2500.
 WAVE_PERIOD_MIN_SECONDS = 1.2
 WAVE_PERIOD_MAX_SECONDS = 12.0
+WAVE_PERIOD_SERIES = (
+    "SG-2000",
+    "SG-2500",
+    "SG-4500",
+    "SG-5000",
+    "SG-6500",
+    "SG-7500",
+    "SG-9000",
+)
 
 FEED_FALLBACK_MINUTES: dict[int, int] = {level: level * 5 for level in range(1, 13)}
 
@@ -213,13 +222,22 @@ class PumpCapabilities:
             return None
         return spec.power.get(grade)
 
+    @property
+    def supports_wave_period(self) -> bool:
+        return self.wave is not None and any(
+            self.model.name.startswith(f"{series}-")
+            for series in WAVE_PERIOD_SERIES
+        )
+
     def wave_period_seconds(self, level: int) -> float | None:
         """Full-cycle seconds for a wave level.
 
-        The range is taken from the SG series manual (SG2000–SG9000) and
-        applied to all pump models; it has only been verified on SG2500.
+        The range is from the SG series manual (SG2000–SG9000); it has only
+        been verified on SG2500.
         """
-        if self.wave is None or level not in self.wave.indices:
+        if not self.supports_wave_period or self.wave is None:
+            return None
+        if level not in self.wave.indices:
             return None
         min_level = self.wave.min_index
         max_level = self.wave.max_index

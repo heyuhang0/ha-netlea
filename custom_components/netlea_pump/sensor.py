@@ -32,7 +32,7 @@ async def async_setup_entry(
         or coordinator.capabilities.wave is not None
     ):
         entities.append(NetleaPumpEstimatedPowerSensor(coordinator))
-    if coordinator.capabilities.wave is not None:
+    if coordinator.capabilities.supports_wave_period:
         entities.append(NetleaPumpWavePeriodSensor(coordinator))
     async_add_entities(entities)
 

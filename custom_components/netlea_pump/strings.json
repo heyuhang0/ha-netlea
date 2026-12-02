@@ -87,6 +87,9 @@
           "9h": "9 hours",
           "10h": "10 hours"
         }
+      },
+      "feed_duration": {
+        "name": "Feed duration"
       }
     },
     "number": {
@@ -95,9 +98,6 @@
       },
       "wave_period_level": {
         "name": "Wave period level"
-      },
-      "feed_duration": {
-        "name": "Feed duration"
       }
     },
     "sensor": {

@@ -8,13 +8,7 @@ from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
-from . import protocol as p
-from .catalog import (
-    MODE_WORK_MODES,
-    WAVE_PATTERN_KEYS,
-    WORK_MODE_KEYS,
-    get_catalog,
-)
+from .catalog import MODE_WORK_MODES, WAVE_PATTERN_KEYS, WORK_MODE_KEYS
 from .const import DOMAIN
 from .coordinator import NetleaPumpCoordinator
 from .entity import NetleaPumpEntity
@@ -29,6 +23,7 @@ async def async_setup_entry(
     coordinator: NetleaPumpCoordinator = hass.data[DOMAIN][entry.entry_id]
     entities: list[SelectEntity] = [
         NetleaPumpModeSelect(coordinator),
+        NetleaPumpFeedDurationSelect(coordinator),
         NetleaPumpAlarmSensitivitySelect(coordinator),
         NetleaPumpPauseTimeoutSelect(coordinator),
     ]
@@ -56,6 +51,39 @@ class NetleaPumpModeSelect(NetleaPumpEntity, SelectEntity):
         if work_mode is None:
             raise ValueError(f"unknown mode: {option}")
         await self.coordinator.async_set_work_mode(work_mode)
+
+
+class NetleaPumpFeedDurationSelect(NetleaPumpEntity, SelectEntity):
+    """Feed duration from the model's exact feed-time list."""
+
+    _attr_translation_key = "feed_duration"
+    _attr_icon = "mdi:fish"
+
+    def __init__(self, coordinator: NetleaPumpCoordinator) -> None:
+        super().__init__(coordinator, "feed_duration")
+        self._level_by_option: dict[str, int] = {}
+        for level, minutes in sorted(
+            coordinator.capabilities.feed_minutes.items(),
+            key=lambda item: (item[1], item[0]),
+        ):
+            option = f"{minutes} min"
+            if option not in self._level_by_option:
+                self._level_by_option[option] = level
+        self._attr_options = list(self._level_by_option)
+
+    @property
+    def current_option(self) -> str | None:
+        minutes = self.coordinator.capabilities.feed_minutes_for_level(
+            self.coordinator.data.state.feeding_level
+        )
+        option = f"{minutes} min" if minutes is not None else None
+        return option if option in self.options else None
+
+    async def async_select_option(self, option: str) -> None:
+        level = self._level_by_option.get(option)
+        if level is None:
+            raise ValueError(f"unknown feed duration: {option}")
+        await self.coordinator.async_set_feed_duration(level)
 
 
 class NetleaPumpWavePatternSelect(NetleaPumpEntity, SelectEntity):
