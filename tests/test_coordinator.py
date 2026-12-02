@@ -405,6 +405,33 @@ class CoordinatorTests(unittest.IsolatedAsyncioTestCase):
         self.coordinator._handle_push(conn, "state")
         self.assertEqual(self.coordinator.selected_grade, 2)
 
+    async def test_alarm_rejection_keeps_session_and_reads_fault(self) -> None:
+        conn = FakeConnection(self.coordinator)
+        self._publish(conn)
+        rejected = PROTOCOL.parse_frame(
+            PROTOCOL.build_frame(
+                PROTOCOL.CMD_CONTROL, b"", device_type=2, cmd_type=0x22
+            )
+        )
+        self.assertEqual(rejected.code, PROTOCOL.CODE_ALARM)
+
+        async def set_work_mode(work_mode, **levels):
+            raise CLIENT.PumpCommandError(rejected)
+
+        async def query_state():
+            conn.state = PROTOCOL.PumpState(
+                is_on=True, work_mode=PROTOCOL.WORK_MODE_CONSTANT, error_code=8
+            )
+            return conn.state
+
+        conn.async_set_work_mode = set_work_mode
+        conn.async_query_state = query_state
+        with self.assertRaises(COORDINATOR.HomeAssistantError):
+            await self.coordinator.async_set_work_mode(PROTOCOL.WORK_MODE_WAVE)
+
+        self.assertIs(self.coordinator._conn, conn)
+        self.assertEqual(self.coordinator.data.state.error_code, 8)
+
 
 async def _noop() -> None:
     return None

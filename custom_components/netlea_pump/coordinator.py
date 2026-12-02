@@ -9,7 +9,7 @@ import time
 from collections.abc import Callable, Coroutine
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
-from typing import Any
+from typing import Any, NoReturn
 
 from homeassistant.components import bluetooth
 from homeassistant.config_entries import ConfigEntry
@@ -29,7 +29,12 @@ from .const import (
     DEFAULT_POLL_INTERVAL,
     DOMAIN,
 )
-from .pump_client import PumpConnection, PumpError, PumpNotConnected
+from .pump_client import (
+    PumpCommandError,
+    PumpConnection,
+    PumpError,
+    PumpNotConnected,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -356,6 +361,8 @@ class NetleaPumpCoordinator(DataUpdateCoordinator[PumpData]):
                 self._mark_disconnected()
                 await self._async_close()
                 raise HomeAssistantError(f"{self.device_name}: {err}") from err
+            except PumpCommandError as err:
+                await self._async_rejected(conn, err)
             except PumpError as err:
                 await self._async_close()
                 raise HomeAssistantError(f"{self.device_name}: {err}") from err
@@ -372,6 +379,27 @@ class NetleaPumpCoordinator(DataUpdateCoordinator[PumpData]):
                     ) from err
                 await self._async_require_session(conn)
             self._publish_snapshot(conn)
+
+    async def _async_rejected(
+        self, conn: PumpConnection, err: PumpCommandError
+    ) -> NoReturn:
+        """The pump answered and refused the command; the link is fine.
+
+        Keep the session and read the state now, so a fault the pump has not
+        pushed (it refuses commands with code 2 while alarmed) shows up at
+        once instead of at the next poll.
+        """
+        try:
+            await conn.async_query_state()
+        except PumpError:
+            pass
+        if self._session_is_live(conn):
+            self._publish_snapshot(conn)
+        if err.code == p.CODE_ALARM:
+            raise HomeAssistantError(
+                f"{self.device_name}: the pump reports an alarm and refused the command"
+            ) from err
+        raise HomeAssistantError(f"{self.device_name}: {err}") from err
 
     async def async_turn_on(self) -> None:
         levels = self._levels()
@@ -436,6 +464,8 @@ class NetleaPumpCoordinator(DataUpdateCoordinator[PumpData]):
                 self._mark_disconnected()
                 await self._async_close()
                 raise HomeAssistantError(f"{self.device_name}: {err}") from err
+            except PumpCommandError as err:
+                await self._async_rejected(conn, err)
             except PumpError as err:
                 await self._async_close()
                 raise HomeAssistantError(f"{self.device_name}: {err}") from err
