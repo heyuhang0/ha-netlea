@@ -1,4 +1,4 @@
-"""BLE connection to a Netlea SG-2500 pump, built on HA's Bluetooth stack."""
+"""BLE connection to a Netlea pump, built on HA's Bluetooth stack."""
 
 from __future__ import annotations
 
@@ -212,10 +212,11 @@ class PumpConnection:
         await asyncio.sleep(0.5)
 
     async def async_link_init(self, token: int) -> None:
-        """The app's BLE link handshake for this pump.
+        """The app's BLE link handshake.
 
-        Captured from the phone's HCI log: token first (cmd 6, type 1,
-        head 0x6A), then time (cmd 4), both with cmdType 0 and deviceType 1.
+        Captured on SG-2500-SP1w21 and assumed for the other WiFi-flag Sky
+        pumps: token first (cmd 6, type 1, head 0x6A), then time (cmd 4), both
+        with cmdType 0 and deviceType 1.
         """
         token_frame = self._frame(
             p.CMD_SET_TOKEN,
@@ -309,10 +310,9 @@ class PumpConnection:
     async def _control(self, **changes: Any) -> None:
         """Send a control write.
 
-        The app never waits for a cmd 32 acknowledgement; it treats control as
-        fire-and-forget and reacts to the state report/reply that follows. We
-        wait briefly for an ack so a device-reported error can surface, but a
-        missing ack is not a failure.
+        The app treats control as fire-and-forget. We wait briefly for an ack
+        so a device-reported error can surface, then require either that ack or
+        a successful state read as confirmation.
         """
         changes.setdefault("restore_act_time", 0x0202)
         frame = self._frame(
@@ -331,15 +331,31 @@ class PumpConnection:
             self._drop_pending(p.CMD_CONTROL, future)
         if result is not None and result.code != p.CODE_SUCCESS:
             raise PumpCommandError(result)
+
         # The device normally pushes a fun 33 report right after the ack.
         await asyncio.sleep(0.2)
-        with contextlib.suppress(PumpError):
+        try:
             await self.async_query_state()
+        except PumpError:
+            if result is None:
+                raise PumpTimeout(
+                    "command was not acknowledged and state could not be read"
+                ) from None
 
     def _state_or_default(self) -> p.PumpState:
         return self.state or p.PumpState(
             work_mode=p.WORK_MODE_CONSTANT, wave_mode=1, grade=1, wave_level=1
         )
+
+    @staticmethod
+    def _control_base(state: p.PumpState) -> dict[str, int]:
+        """Preserve valid zero levels; only waveMode 0 is treated as unset."""
+        return {
+            "wave_mode": state.wave_mode or 1,
+            "grade": state.grade,
+            "wave_level": state.wave_level,
+            "feeding_level": state.feeding_level,
+        }
 
     async def async_turn_on(self) -> None:
         state = self._state_or_default()
@@ -351,11 +367,8 @@ class PumpConnection:
             is_on=1,
             automatic=state.automatic,
             work_mode=work_mode,
-            wave_mode=state.wave_mode or 1,
-            grade=state.grade or 1,
-            wave_level=state.wave_level or 1,
-            feeding_level=state.feeding_level,
             restore_act_time=2,
+            **self._control_base(state),
         )
 
     async def async_turn_off(self) -> None:
@@ -365,27 +378,27 @@ class PumpConnection:
             is_on=0,
             automatic=state.automatic,
             work_mode=state.work_mode,
-            wave_mode=state.wave_mode,
-            grade=state.grade,
-            wave_level=state.wave_level,
-            feeding_level=state.feeding_level,
             restore_act_time=0,
+            **self._control_base(state),
         )
 
-    async def async_set_work_mode(self, work_mode: int) -> None:
+    async def async_set_work_mode(
+        self, work_mode: int, *, feeding_level: int | None = None
+    ) -> None:
         state = self._state_or_default()
-        feeding_level = state.feeding_level
-        if work_mode == p.WORK_MODE_FEED and not feeding_level:
-            feeding_level = 2  # default to 10 minutes
+        if work_mode == p.WORK_MODE_FEED and feeding_level is None:
+            feeding_level = state.feeding_level or 2
+        if feeding_level is None:
+            feeding_level = state.feeding_level
         await self._control(
             run_mode=2,
             is_on=1,
             automatic=0,
             work_mode=work_mode,
-            wave_mode=state.wave_mode or 1,
-            grade=state.grade or 1,
-            wave_level=state.wave_level or 1,
-            feeding_level=feeding_level,
+            **{
+                **self._control_base(state),
+                "feeding_level": feeding_level,
+            },
         )
 
     async def async_set_grade(self, grade: int, *, wave: bool | None = None) -> None:
@@ -402,10 +415,7 @@ class PumpConnection:
             is_on=1,
             automatic=0,
             work_mode=p.WORK_MODE_WAVE if wave else p.WORK_MODE_CONSTANT,
-            wave_mode=state.wave_mode or 1,
-            grade=grade,
-            wave_level=state.wave_level or 1,
-            feeding_level=state.feeding_level,
+            **{**self._control_base(state), "grade": grade},
         )
 
     async def async_set_wave_level(self, level: int) -> None:
@@ -416,10 +426,7 @@ class PumpConnection:
             is_on=1,
             automatic=0,
             work_mode=p.WORK_MODE_WAVE,
-            wave_mode=state.wave_mode or 1,
-            grade=state.grade or 1,
-            wave_level=level,
-            feeding_level=state.feeding_level,
+            **{**self._control_base(state), "wave_level": level},
         )
 
     async def async_set_wave_pattern(self, wave_mode: int) -> None:
@@ -429,10 +436,7 @@ class PumpConnection:
             is_on=1,
             automatic=0,
             work_mode=state.work_mode or p.WORK_MODE_WAVE,
-            wave_mode=wave_mode,
-            grade=state.grade or 1,
-            wave_level=state.wave_level or 1,
-            feeding_level=state.feeding_level,
+            **{**self._control_base(state), "wave_mode": wave_mode},
         )
 
     async def async_set_feeding_level(
@@ -450,10 +454,7 @@ class PumpConnection:
             is_on=1 if start else int(state.is_on),
             automatic=0,
             work_mode=p.WORK_MODE_FEED if start else state.work_mode,
-            wave_mode=state.wave_mode or 1,
-            grade=state.grade or 1,
-            wave_level=state.wave_level or 1,
-            feeding_level=feeding_level,
+            **{**self._control_base(state), "feeding_level": feeding_level},
         )
 
     async def async_pause(self) -> None:
@@ -463,10 +464,7 @@ class PumpConnection:
             is_on=1,
             automatic=0,
             work_mode=p.WORK_MODE_PAUSE,
-            wave_mode=state.wave_mode or 1,
-            grade=state.grade,
-            wave_level=state.wave_level,
-            feeding_level=state.feeding_level,
+            **self._control_base(state),
         )
 
     async def async_set_settings(self, settings: p.PumpSettings) -> None:

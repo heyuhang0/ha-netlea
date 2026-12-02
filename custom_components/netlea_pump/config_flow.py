@@ -19,7 +19,13 @@ from homeassistant.helpers.selector import (
     SelectSelectorMode,
 )
 
-from .catalog import PumpCapabilities, PumpModel, get_catalog
+from .catalog import (
+    WAVE_PERIOD_MAX_SECONDS,
+    WAVE_PERIOD_MIN_SECONDS,
+    PumpCapabilities,
+    PumpModel,
+    get_catalog,
+)
 from .const import (
     CONF_ADDRESS,
     CONF_DEVICE_TYPE,
@@ -98,14 +104,15 @@ class NetleaPumpConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             return self.async_abort(reason="no_devices_found")
 
         if user_input is not None:
-            info = pumps.get(user_input[CONF_ADDRESS])
-            if info is None:
+            discovered = pumps.get(user_input[CONF_ADDRESS])
+            if discovered is None:
                 return self.async_abort(reason="no_devices_found")
+            info, model = discovered
+            capabilities = get_catalog().capabilities(model)
+            if capabilities is None:
+                return self.async_abort(reason="unsupported_model")
             await self.async_set_unique_id(info.address)
             self._abort_if_unique_id_configured()
-            model, capabilities = self._resolve(info)
-            if model is None or capabilities is None:
-                return self.async_abort(reason="unsupported_model")
             self._discovery = info
             self._model = model
             self._capabilities = capabilities
@@ -143,11 +150,11 @@ class NetleaPumpConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         )
 
         if user_input is not None:
-            info = pumps.get(user_input[CONF_ADDRESS])
-            if info is None:
+            discovered = pumps.get(user_input[CONF_ADDRESS])
+            if discovered is None:
                 return self.async_abort(reason="no_devices_found")
-            model, capabilities = self._resolve(info)
-            if model is None or capabilities is None:
+            info, model = discovered
+            if get_catalog().capabilities(model) is None:
                 return self.async_abort(reason="unsupported_model")
             await self.async_set_unique_id(info.address)
             self.hass.config_entries.async_update_entry(
@@ -270,9 +277,10 @@ def _placeholders(
         parts.append(
             f"Wave {capabilities.wave.min_index}–{capabilities.wave.max_index}"
         )
-    if capabilities.wave_period_spec is not None:
-        _, _, min_seconds, max_seconds = capabilities.wave_period_spec
-        parts.append(f"Wave period {min_seconds:g}–{max_seconds:g} s")
+        parts.append(
+            f"Wave period {WAVE_PERIOD_MIN_SECONDS:g}–"
+            f"{WAVE_PERIOD_MAX_SECONDS:g} s"
+        )
     return {
         "name": _display_name(discovery_info, model),
         "address": discovery_info.address,

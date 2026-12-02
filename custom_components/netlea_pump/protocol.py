@@ -1,8 +1,7 @@
-"""Netlea / Sky "protocol 0x5A" BLE codec for Aqua Time SG-2500 pumps.
+"""Netlea / Sky "protocol 0x5A" BLE codec for pumps.
 
-Reverse-engineered from Netlea Smart 2.0.2 (see RESEARCH.md).
-Pure stdlib, no I/O, unit-testable offline. Kept identical in
-custom_components/netlea_pump/protocol.py.
+Reverse-engineered from Netlea Smart 2.0.2. Pure stdlib, no I/O,
+unit-testable offline.
 """
 
 from __future__ import annotations
@@ -22,8 +21,8 @@ CMD_SCHEDULES = 0x24  # 36: weekly schedules (10 slots)
 CMD_ALARM = 0x30  # 48: alarm report (device -> app)
 CMD_PAUSE_NOTICE = 0x31  # 49: pause notice (device -> app)
 
-# Link-init commands used by the app for WiFi-flag devices (SG-2500-SP1w21),
-# sent with deviceType 1 (the app's generic BLE device type) before control:
+# Link-init commands used by the app for WiFi-flag devices (verified on
+# SG-2500-SP1w21), sent with deviceType 1 before control:
 CMD_TIME_SYNC = 0x04  # 4: set clock/timezone
 CMD_SET_TOKEN = 0x06  # 6: link token handshake
 DEVICE_TYPE_LAMP = 1
@@ -448,7 +447,7 @@ def encode_control(
     restore_act_time: int = 0,
     reserve1: int = 0,
 ) -> bytes:
-    """13-byte `cmd 32` body. restoreActTime is uint32 LE."""
+    """11-byte `cmd 32` body. restoreActTime is uint16 LE."""
     return bytes(
         [
             run_mode & 0xFF,
@@ -597,7 +596,7 @@ def frame_cancel_pause(
 
 
 # ---------------------------------------------------------------------------
-# Link initialization (WiFi-flag devices such as SG-2500-SP1w21)
+# Link initialization (WiFi-flag devices)
 # ---------------------------------------------------------------------------
 
 

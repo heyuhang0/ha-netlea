@@ -87,6 +87,7 @@ class NetleaPumpCoordinator(DataUpdateCoordinator[PumpData]):
         self._lock = asyncio.Lock()
         self._settings: p.PumpSettings | None = None
         self._state: p.PumpState | None = None
+        self._feed_end_time: datetime | None = None
 
     # -- convenience state ------------------------------------------------
 
@@ -112,18 +113,42 @@ class NetleaPumpCoordinator(DataUpdateCoordinator[PumpData]):
 
     @property
     def feed_end_time(self) -> datetime | None:
-        """Timestamp for the active feed pause, or None when not feeding."""
+        """Anchored end of the active feed pause, or None when not feeding."""
         state = self.state
         if (
             state is None
             or not state.is_on
             or state.work_mode != p.WORK_MODE_FEED
             or state.remain_feeding_seconds <= 0
+            or self._feed_end_time is None
+            or self._feed_end_time <= dt_util.now(timezone.utc)
         ):
             return None
-        return dt_util.now(timezone.utc) + timedelta(
-            seconds=state.remain_feeding_seconds
-        )
+        return self._feed_end_time
+
+    def _record_state(self, state: p.PumpState) -> None:
+        """Store state and anchor/refresh the feed deadline on real reports."""
+        self._state = state
+        now = dt_util.now(timezone.utc)
+        if (
+            not state.is_on
+            or state.work_mode != p.WORK_MODE_FEED
+            or state.remain_feeding_seconds <= 0
+        ):
+            self._feed_end_time = None
+            return
+
+        if self._feed_end_time is None:
+            self._feed_end_time = now + timedelta(
+                seconds=state.remain_feeding_seconds
+            )
+            return
+
+        expected_remaining = (self._feed_end_time - now).total_seconds()
+        reported = state.remain_feeding_seconds
+        if reported > expected_remaining + 5 or abs(expected_remaining - reported) > 30:
+            # A new feed started or the pump's countdown jumped.
+            self._feed_end_time = now + timedelta(seconds=reported)
 
     # -- coordinator lifecycle --------------------------------------------
 
@@ -136,13 +161,12 @@ class NetleaPumpCoordinator(DataUpdateCoordinator[PumpData]):
             except PumpError as err:
                 await self._async_close()
                 raise UpdateFailed(f"{self.device_name}: {err}") from err
-            if self._settings is None:
-                try:
-                    self._settings = await self._conn.async_query_settings()
-                except PumpError:
-                    # Settings are optional; state control still works.
-                    self._settings = None
-            self._state = state
+            try:
+                self._settings = await self._conn.async_query_settings()
+            except PumpError:
+                # Keep the last known settings; state control still works.
+                pass
+            self._record_state(state)
             return PumpData(state=state, settings=self._settings)
 
     async def _async_ensure_connected(self) -> None:
@@ -193,10 +217,17 @@ class NetleaPumpCoordinator(DataUpdateCoordinator[PumpData]):
     @callback
     def _handle_push(self, _reason: str) -> None:
         conn = self._conn
-        if conn is None or conn.state is None:
+        if conn is None:
             return
-        self._state = conn.state
-        self.async_set_updated_data(PumpData(state=conn.state, settings=self._settings))
+        if conn.settings is not None:
+            self._settings = conn.settings
+        if _reason == "state" and conn.state is not None:
+            self._record_state(conn.state)
+        if self._state is None:
+            return
+        self.async_set_updated_data(
+            PumpData(state=self._state, settings=self._settings)
+        )
 
     # -- command execution ------------------------------------------------
 
@@ -218,7 +249,7 @@ class NetleaPumpCoordinator(DataUpdateCoordinator[PumpData]):
                 except PumpError:
                     state = self._state
             if state is not None:
-                self._state = state
+                self._record_state(state)
             if self._state is None:
                 return
             self.async_set_updated_data(
@@ -232,7 +263,17 @@ class NetleaPumpCoordinator(DataUpdateCoordinator[PumpData]):
         await self._async_execute(lambda conn: conn.async_turn_off())
 
     async def async_set_work_mode(self, work_mode: int) -> None:
-        await self._async_execute(lambda conn: conn.async_set_work_mode(work_mode))
+        feeding_level: int | None = None
+        if work_mode == p.WORK_MODE_FEED:
+            state = self.state
+            current = state.feeding_level if state is not None else 0
+            if current not in self.capabilities.feed_minutes:
+                feeding_level = self.capabilities.feed_default_level
+        await self._async_execute(
+            lambda conn: conn.async_set_work_mode(
+                work_mode, feeding_level=feeding_level
+            )
+        )
 
     async def async_set_flow_level(self, grade: int) -> None:
         await self._async_execute(lambda conn: conn.async_set_grade(grade))

@@ -75,6 +75,19 @@ class CatalogTests(unittest.TestCase):
         self.assertAlmostEqual(self.capabilities.wave_period_seconds(30), 12.0)
         self.assertIsNone(self.capabilities.wave_period_seconds(31))
 
+        for model in self.catalog.models:
+            capabilities = self.catalog.capabilities(model)
+            self.assertIsNotNone(capabilities)
+            assert capabilities is not None and capabilities.wave is not None
+            self.assertAlmostEqual(
+                capabilities.wave_period_seconds(capabilities.wave.min_index),
+                1.2,
+            )
+            self.assertAlmostEqual(
+                capabilities.wave_period_seconds(capabilities.wave.max_index),
+                12.0,
+            )
+
     def test_power_mode_policy(self) -> None:
         state = PROTOCOL.PumpState(
             is_on=True, work_mode=PROTOCOL.WORK_MODE_CONSTANT, grade=10

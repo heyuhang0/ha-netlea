@@ -24,7 +24,7 @@ timestamp, mirroring the app's add-device flow. No token entry is required.
 
 ## Entities
 
-Entity visibility is determined by the detected model at setup. For
+Entity visibility is determined by the detected model at setup. Example for
 SG-2500-SP1w21:
 
 | Entity | Type | Notes |
@@ -36,9 +36,9 @@ SG-2500-SP1w21:
 | Feed duration | number | Stores the duration; selecting Mode = Feed starts it |
 | Feed end time | timestamp | Relative “in N minutes”; unknown outside Feed |
 | Estimated power | sensor | Flow/Wave table lookup; 0 W for off/Feed/Pause |
-| Wave period | diagnostic sensor | Full-cycle seconds, SG-2500-SP1w21 only |
+| Wave period | diagnostic sensor | Full-cycle seconds; verified on SG-2500-SP1w21 |
 | Problem | binary sensor | `errorCode != 0` |
-| Error code | diagnostic sensor | Disabled by default |
+| Error code | diagnostic sensor | `errorCode` |
 | Screen sleep, Button lock, Buzzer | config switches | cmd 34 |
 | Alarm sensitivity, Pause timeout | config selects | cmd 34 |
 
@@ -74,12 +74,13 @@ python3 -m unittest discover -s tests -v
 ```
 
 The tests cover the generated catalog, model detection, capability ranges,
-power policy, and the manual-verified wave-period conversion. They do not
-require Home Assistant or Bluetooth hardware.
+power policy, and the wave-period conversion. They do not require Home
+Assistant or Bluetooth hardware.
 
 ## Notes
 
-- Wave period seconds are from the SG-2500-SP1w21 manual and have only been
-  verified on this model. Every model exposes the raw wave period level.
+- Wave period seconds use the SG-2500-SP1w21 manual range (1.2–12.0 s) for all
+  pump models; this has only been verified on SG-2500-SP1w21. The raw wave
+  period level remains available for every model.
 - The integration uses the app's link handshake and control frame layout. The
   read path and the control frame format have been validated against the pump.

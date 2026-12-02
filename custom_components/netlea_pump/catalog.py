@@ -37,11 +37,11 @@ WAVE_PATTERN_KEYS: dict[int, str] = {
     3: "turbulence",
 }
 
-# Manual-verified wave period conversions. The app config stores only the raw
-# wave level; add a model here only after verifying its manual.
-VERIFIED_WAVE_PERIODS: dict[str, tuple[int, int, float, float]] = {
-    "SG-2500-SP1w21": (1, 30, 1.2, 12.0),
-}
+# The SG-2500-SP1w21 manual gives 0.6–6.0 s half-cycle, i.e. 1.2–12.0 s full
+# cycle across its wave level range. Apply the same range to the other pump
+# models until their manuals are checked.
+WAVE_PERIOD_MIN_SECONDS = 1.2
+WAVE_PERIOD_MAX_SECONDS = 12.0
 
 FEED_FALLBACK_MINUTES: dict[int, int] = {level: level * 5 for level in range(1, 13)}
 
@@ -113,7 +113,6 @@ class PumpCapabilities:
     feed_minutes: Mapping[int, int]
     feed_default_level: int
     has_purge: bool
-    wave_period_spec: tuple[int, int, float, float] | None
 
     @classmethod
     def from_config(
@@ -152,7 +151,6 @@ class PumpCapabilities:
             feed_minutes=feed_minutes,
             feed_default_level=feed_default,
             has_purge=bool(raw.get("paiqi")),
-            wave_period_spec=VERIFIED_WAVE_PERIODS.get(model.name),
         )
 
     @property
@@ -216,16 +214,19 @@ class PumpCapabilities:
         return spec.power.get(grade)
 
     def wave_period_seconds(self, level: int) -> float | None:
-        spec = self.wave_period_spec
-        if spec is None:
+        """Full-cycle seconds for a wave level.
+
+        The range is taken from the SG-2500-SP1w21 manual and assumed for the
+        other pump models; it has only been verified on SG-2500-SP1w21.
+        """
+        if self.wave is None or level not in self.wave.indices:
             return None
-        min_level, max_level, min_seconds, max_seconds = spec
-        if not min_level <= level <= max_level:
-            return None
+        min_level = self.wave.min_index
+        max_level = self.wave.max_index
         if max_level == min_level:
-            return min_seconds
-        return min_seconds + (level - min_level) * (
-            max_seconds - min_seconds
+            return WAVE_PERIOD_MIN_SECONDS
+        return WAVE_PERIOD_MIN_SECONDS + (level - min_level) * (
+            WAVE_PERIOD_MAX_SECONDS - WAVE_PERIOD_MIN_SECONDS
         ) / (max_level - min_level)
 
 

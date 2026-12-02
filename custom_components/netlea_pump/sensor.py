@@ -32,7 +32,7 @@ async def async_setup_entry(
         or coordinator.capabilities.wave is not None
     ):
         entities.append(NetleaPumpEstimatedPowerSensor(coordinator))
-    if coordinator.capabilities.wave_period_spec is not None:
+    if coordinator.capabilities.wave is not None:
         entities.append(NetleaPumpWavePeriodSensor(coordinator))
     async_add_entities(entities)
 
@@ -102,7 +102,6 @@ class NetleaPumpErrorCodeSensor(NetleaPumpEntity, SensorEntity):
     _attr_translation_key = "error_code"
     _attr_icon = "mdi:alert-circle-outline"
     _attr_entity_category = EntityCategory.DIAGNOSTIC
-    _attr_entity_registry_enabled_default = False
 
     def __init__(self, coordinator: NetleaPumpCoordinator) -> None:
         super().__init__(coordinator, "error_code")
