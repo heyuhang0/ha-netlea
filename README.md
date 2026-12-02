@@ -13,19 +13,11 @@ per-model config.
 
 ## Install
 
-### Marketplace / HACS
-
-Use the button above to open this repository in the Marketplace (Home Assistant
-2026.11+) and add it as a custom repository if prompted.
-
-On Home Assistant versions before 2026.11, add this repository in HACS as an
-**Integration** custom repository: `https://github.com/heyuhang0/netlea-pump`.
-
-### Manual
-
-Copy `custom_components/netlea_pump` into the Home Assistant config directory,
-restart, then add **Netlea Pump** from Settings → Devices & services. The pump is
-discovered over Bluetooth and must be in range of an adapter or ESPHome proxy.
+Install through the Marketplace badge above. If installing manually, copy
+`custom_components/netlea_pump` into the Home Assistant config directory,
+restart, then add **Netlea Pump** from Settings → Devices & services. The pump
+is discovered over Bluetooth and must be in range of an adapter or ESPHome
+proxy.
 
 The integration generates a per-entry BLE link token from the current Unix
 timestamp, mirroring the app's add-device flow. No token entry is required.
