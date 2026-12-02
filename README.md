@@ -1,5 +1,7 @@
 # Netlea pump for Home Assistant
 
+[![Open your Home Assistant instance and open a repository in the Marketplace.](https://my.home-assistant.io/badges/marketplace_repository.svg)](https://my.home-assistant.io/redirect/marketplace_repository/?owner=heyuhang0&repository=netlea-pump&category=integration)
+
 Local Bluetooth integration for Netlea / Aqua Time pumps, ported from the Netlea
 Smart app's model catalog and Sky `0x5A` BLE protocol.
 
@@ -10,6 +12,16 @@ Feed, Pause, gear ranges, wave patterns, feed times, power table) come from that
 per-model config.
 
 ## Install
+
+### Marketplace / HACS
+
+Use the button above to open this repository in the Marketplace (Home Assistant
+2026.11+) and add it as a custom repository if prompted.
+
+On Home Assistant versions before 2026.11, add this repository in HACS as an
+**Integration** custom repository: `https://github.com/heyuhang0/netlea-pump`.
+
+### Manual
 
 Copy `custom_components/netlea_pump` into the Home Assistant config directory,
 restart, then add **Netlea Pump** from Settings → Devices & services. The pump is
@@ -25,7 +37,7 @@ SG-2500-SP1w21:
 
 | Entity | Type | Notes |
 |---|---|---|
-| Power | switch | `isSwitch` |
+| Power | switch | Main entity; entity ID follows the device name (`switch.<device>`) |
 | Mode | select | Flow, Wave, Feed, Pause |
 | Flow level | number | Shared `grade`: Flow level and Wave peak flow |
 | Wave period level | number | Raw `waveLevel` |

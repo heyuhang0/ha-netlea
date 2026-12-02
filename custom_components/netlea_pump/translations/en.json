@@ -33,9 +33,6 @@
   },
   "entity": {
     "switch": {
-      "power": {
-        "name": "Power"
-      },
       "screen_sleep": {
         "name": "Screen sleep"
       },

@@ -42,9 +42,9 @@ async def async_setup_entry(
 
 
 class NetleaPumpPowerSwitch(NetleaPumpEntity, SwitchEntity):
-    """Pump on/off (`isSwitch`)."""
+    """Pump on/off (`isSwitch`); the main entity uses the device name."""
 
-    _attr_translation_key = "power"
+    _attr_name = None
     _attr_icon = "mdi:pump"
 
     def __init__(self, coordinator: NetleaPumpCoordinator) -> None:
