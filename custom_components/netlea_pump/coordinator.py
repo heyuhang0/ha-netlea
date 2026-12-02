@@ -46,10 +46,11 @@ def _parse_token(value: Any) -> int:
 
 @dataclass
 class PumpData:
-    """Everything known about the pump at one point in time."""
+    """A published snapshot of the pump's observations."""
 
     state: p.PumpState
     settings: p.PumpSettings | None = None
+    state_received_at: datetime | None = None
 
 
 class NetleaPumpCoordinator(DataUpdateCoordinator[PumpData]):
@@ -85,21 +86,16 @@ class NetleaPumpCoordinator(DataUpdateCoordinator[PumpData]):
         self._entry = entry
         self._conn: PumpConnection | None = None
         self._lock = asyncio.Lock()
-        self._settings: p.PumpSettings | None = None
-        self._state: p.PumpState | None = None
-        self._feed_end_time: datetime | None = None
-        self._feed_active = False
-        self._feed_remaining: int | None = None
 
-    # -- convenience state ------------------------------------------------
+    # -- published snapshot ----------------------------------------------
 
     @property
     def state(self) -> p.PumpState | None:
-        return self.data.state if self.data is not None else self._state
+        return self.data.state if self.data is not None else None
 
     @property
     def settings(self) -> p.PumpSettings | None:
-        return self.data.settings if self.data is not None else self._settings
+        return self.data.settings if self.data is not None else None
 
     @property
     def estimated_power(self) -> float | None:
@@ -115,33 +111,35 @@ class NetleaPumpCoordinator(DataUpdateCoordinator[PumpData]):
 
     @property
     def feed_end_time(self) -> datetime | None:
-        """Anchored end of the active feed pause, or None when not feeding."""
-        if not self._feed_active or self._feed_end_time is None:
+        """End of the feed pause, anchored to the state frame's receipt time."""
+        data = self.data
+        if data is None or data.state_received_at is None:
             return None
-        if self._feed_end_time <= dt_util.now(timezone.utc):
-            return None
-        return self._feed_end_time
-
-    def _record_state(self, state: p.PumpState) -> None:
-        """Store state and set the feed deadline from each distinct report."""
-        self._state = state
+        state = data.state
         if (
             not state.is_on
             or state.work_mode != p.WORK_MODE_FEED
             or state.remain_feeding_seconds <= 0
         ):
-            self._feed_active = False
-            self._feed_end_time = None
-            self._feed_remaining = None
-            return
+            return None
+        end = data.state_received_at + timedelta(
+            seconds=state.remain_feeding_seconds
+        )
+        return end if end > dt_util.now(timezone.utc) else None
 
-        reported = state.remain_feeding_seconds
-        if not self._feed_active or reported != self._feed_remaining:
-            self._feed_end_time = dt_util.now(timezone.utc) + timedelta(
-                seconds=reported
-            )
-            self._feed_remaining = reported
-            self._feed_active = True
+    def _snapshot(self, conn: PumpConnection) -> PumpData | None:
+        if conn.state is None:
+            return None
+        return PumpData(
+            state=conn.state,
+            settings=conn.settings,
+            state_received_at=conn.state_received_at,
+        )
+
+    def _publish_snapshot(self, conn: PumpConnection) -> None:
+        snapshot = self._snapshot(conn)
+        if snapshot is not None:
+            self.async_set_updated_data(snapshot)
 
     # -- coordinator lifecycle --------------------------------------------
 
@@ -149,37 +147,26 @@ class NetleaPumpCoordinator(DataUpdateCoordinator[PumpData]):
         async with self._lock:
             await self._async_ensure_connected()
             assert self._conn is not None
+            conn = self._conn
             try:
-                state = await self._conn.async_query_state()
+                await conn.async_query_state()
             except PumpError as err:
                 await self._async_close()
                 raise UpdateFailed(f"{self.device_name}: {err}") from err
+
             try:
-                self._settings = await self._conn.async_query_settings()
+                await conn.async_query_settings()
             except PumpNotConnected as err:
-                await self._async_close()
-                raise UpdateFailed(
-                    f"{self.device_name}: disconnected while reading settings"
-                ) from err
+                await self._async_require_poll_session(conn, err)
             except PumpError:
-                # Keep the last known settings; state control still works.
-                if self._conn is None or not self._conn.is_connected:
-                    await self._async_close()
-                    raise UpdateFailed(
-                        f"{self.device_name}: disconnected while reading settings"
-                    ) from None
-            if self._conn is None or not self._conn.is_connected:
-                await self._async_close()
-                raise UpdateFailed(
-                    f"{self.device_name}: disconnected while reading settings"
-                )
-            # A notification may have arrived while settings were being read;
-            # publish the latest state, not the earlier poll result.
-            latest = self._conn.state
-            if latest is not None:
-                state = latest
-            self._record_state(state)
-            return PumpData(state=state, settings=self._settings)
+                # Settings are optional; keep the last observed settings.
+                pass
+
+            await self._async_require_poll_session(conn)
+            snapshot = self._snapshot(conn)
+            if snapshot is None:
+                raise UpdateFailed(f"{self.device_name}: no state reported")
+            return snapshot
 
     async def _async_ensure_connected(self) -> None:
         if self._conn is not None and self._conn.is_connected:
@@ -205,13 +192,9 @@ class NetleaPumpCoordinator(DataUpdateCoordinator[PumpData]):
                 f"could not connect to {self.device_name}: {err}"
             ) from err
         self._conn = conn
-        self._settings = None
 
     async def _async_close(self) -> None:
         conn, self._conn = self._conn, None
-        self._feed_active = False
-        self._feed_end_time = None
-        self._feed_remaining = None
         if conn is not None:
             await conn.async_disconnect()
 
@@ -222,10 +205,8 @@ class NetleaPumpCoordinator(DataUpdateCoordinator[PumpData]):
         if parent_shutdown is not None:
             await parent_shutdown()
 
-    @callback
-    def _handle_disconnect(self, _client: Any) -> None:
-        self._conn = None
-        self._mark_disconnected()
+    def _session_is_live(self, conn: PumpConnection | None) -> bool:
+        return conn is not None and conn is self._conn and conn.is_connected
 
     def _mark_disconnected(self) -> None:
         self.async_set_update_error(
@@ -233,8 +214,8 @@ class NetleaPumpCoordinator(DataUpdateCoordinator[PumpData]):
         )
 
     async def _async_require_session(self, conn: PumpConnection) -> None:
-        """Raise if the session used for an awaited operation is no longer live."""
-        if conn is self._conn and conn.is_connected:
+        """Raise if the session used for an awaited command is no longer live."""
+        if self._session_is_live(conn):
             return
         self._mark_disconnected()
         await self._async_close()
@@ -242,20 +223,30 @@ class NetleaPumpCoordinator(DataUpdateCoordinator[PumpData]):
             f"{self.device_name}: disconnected after command"
         )
 
+    async def _async_require_poll_session(
+        self, conn: PumpConnection, cause: Exception | None = None
+    ) -> None:
+        """Raise UpdateFailed if the polling session is no longer live."""
+        if self._session_is_live(conn):
+            return
+        self._mark_disconnected()
+        await self._async_close()
+        raise UpdateFailed(
+            f"{self.device_name}: disconnected while polling"
+        ) from cause
+
     @callback
-    def _handle_push(self, _reason: str) -> None:
-        conn = self._conn
-        if conn is None:
+    def _handle_disconnect(self, conn: PumpConnection) -> None:
+        if conn is not self._conn:
             return
-        if conn.settings is not None:
-            self._settings = conn.settings
-        if _reason == "state" and conn.state is not None:
-            self._record_state(conn.state)
-        if self._state is None:
+        self._conn = None
+        self._mark_disconnected()
+
+    @callback
+    def _handle_push(self, conn: PumpConnection, _reason: str) -> None:
+        if not self._session_is_live(conn):
             return
-        self.async_set_updated_data(
-            PumpData(state=self._state, settings=self._settings)
-        )
+        self._publish_snapshot(conn)
 
     # -- command execution ------------------------------------------------
 
@@ -264,9 +255,9 @@ class NetleaPumpCoordinator(DataUpdateCoordinator[PumpData]):
     ) -> None:
         async with self._lock:
             await self._async_ensure_connected()
+            assert self._conn is not None
+            conn = self._conn
             try:
-                assert self._conn is not None
-                conn = self._conn
                 await action(conn)
             except PumpNotConnected as err:
                 self._mark_disconnected()
@@ -277,22 +268,17 @@ class NetleaPumpCoordinator(DataUpdateCoordinator[PumpData]):
                 raise HomeAssistantError(f"{self.device_name}: {err}") from err
 
             await self._async_require_session(conn)
-
-            state = conn.state
-            if state is None:
+            if conn.state is None:
                 try:
-                    state = await conn.async_query_state()
-                except PumpError:
-                    await self._async_require_session(conn)
-                    state = self._state
-            await self._async_require_session(conn)
-            if state is not None:
-                self._record_state(state)
-            if self._state is None:
-                return
-            self.async_set_updated_data(
-                PumpData(state=self._state, settings=self._settings)
-            )
+                    await conn.async_query_state()
+                except PumpError as err:
+                    if not self._session_is_live(conn):
+                        await self._async_require_session(conn)
+                    raise HomeAssistantError(
+                        f"{self.device_name}: {err}"
+                    ) from err
+                await self._async_require_session(conn)
+            self._publish_snapshot(conn)
 
     async def async_turn_on(self) -> None:
         await self._async_execute(lambda conn: conn.async_turn_on())
@@ -335,7 +321,7 @@ class NetleaPumpCoordinator(DataUpdateCoordinator[PumpData]):
             assert self._conn is not None
             conn = self._conn
             try:
-                current = self._settings or await conn.async_query_settings()
+                current = conn.settings or await conn.async_query_settings()
                 updated = dataclasses.replace(current, **changes)
                 await conn.async_set_settings(updated)
             except PumpNotConnected as err:
@@ -345,10 +331,6 @@ class NetleaPumpCoordinator(DataUpdateCoordinator[PumpData]):
             except PumpError as err:
                 await self._async_close()
                 raise HomeAssistantError(f"{self.device_name}: {err}") from err
+
             await self._async_require_session(conn)
-            self._settings = updated
-            if self._state is None:
-                return
-            self.async_set_updated_data(
-                PumpData(state=self._state, settings=self._settings)
-            )
+            self._publish_snapshot(conn)

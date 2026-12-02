@@ -6,6 +6,7 @@ import asyncio
 import contextlib
 import logging
 from collections.abc import Callable
+from datetime import datetime, timezone
 from typing import Any
 
 from bleak.exc import BleakError
@@ -27,6 +28,10 @@ class PumpNotConnected(PumpError):
 
 class PumpTimeout(PumpError):
     """Device did not answer in time."""
+
+
+class PumpProtocolError(PumpError):
+    """Device replied with a malformed payload."""
 
 
 class PumpCommandError(PumpError):
@@ -63,11 +68,13 @@ class PumpConnection:
         self._request_timeout = request_timeout
         self._client: Any = None
         self._disconnected = False
+        self._disconnected_callback: Callable[[PumpConnection], None] | None = None
         self._assembler = p.FrameAssembler()
         self._pending: dict[int, asyncio.Future[p.Frame]] = {}
         self._write_lock = asyncio.Lock()
-        self._listeners: list[Callable[[str], None]] = []
+        self._listeners: list[Callable[[PumpConnection, str], None]] = []
         self.state: p.PumpState | None = None
+        self.state_received_at: datetime | None = None
         self.settings: p.PumpSettings | None = None
         self.schedules: list[p.ScheduleSlot] | None = None
         self.last_alarm: dict[str, int] | None = None
@@ -86,21 +93,17 @@ class PumpConnection:
         return getattr(self._ble_device, "address", "")
 
     async def async_connect(
-        self, disconnected_callback: Callable[[Any], None] | None = None
+        self, disconnected_callback: Callable[[PumpConnection], None] | None = None
     ) -> None:
         if self.is_connected:
             return
-        def _on_disconnect(client: Any) -> None:
-            self._disconnected = True
-            if disconnected_callback is not None:
-                disconnected_callback(client)
-
+        self._disconnected_callback = disconnected_callback
         self._disconnected = False
         client = await establish_connection(
             BleakClientWithServiceCache,
             self._ble_device,
             self._name,
-            disconnected_callback=_on_disconnect,
+            disconnected_callback=self._on_disconnect,
             max_attempts=3,
         )
         self._client = client
@@ -117,10 +120,23 @@ class PumpConnection:
             raise
         _LOGGER.debug("connected to %s", self.address)
 
+    def _fail_pending(self, message: str) -> None:
+        for future in self._pending.values():
+            if not future.done():
+                future.set_exception(PumpNotConnected(message))
+        self._pending.clear()
+
+    def _on_disconnect(self, _client: Any) -> None:
+        self._disconnected = True
+        self._fail_pending("disconnected")
+        if self._disconnected_callback is not None:
+            self._disconnected_callback(self)
+
     async def async_disconnect(self) -> None:
         client = self._client
         self._client = None
         self._disconnected = True
+        self._fail_pending("disconnected")
         if client is not None:
             with contextlib.suppress(Exception):
                 await client.stop_notify(NOTIFY_UUID)
@@ -129,7 +145,9 @@ class PumpConnection:
             with contextlib.suppress(Exception):
                 await client.disconnect()
 
-    def add_listener(self, callback: Callable[[str], None]) -> Callable[[], None]:
+    def add_listener(
+        self, callback: Callable[[PumpConnection, str], None]
+    ) -> Callable[[], None]:
         self._listeners.append(callback)
 
         def remove() -> None:
@@ -141,13 +159,15 @@ class PumpConnection:
     def _notify_listeners(self, reason: str) -> None:
         for callback in list(self._listeners):
             try:
-                callback(reason)
+                callback(self, reason)
             except Exception:  # noqa: BLE001 - a listener must never break IO
                 _LOGGER.exception("pump listener failed")
 
     # -- notifications -----------------------------------------------------
 
     def _on_notify(self, _characteristic: Any, data: bytearray) -> None:
+        if self._disconnected:
+            return
         for frame in self._assembler.feed(bytes(data)):
             self._handle_frame(frame)
 
@@ -156,30 +176,38 @@ class PumpConnection:
 
     def _handle_frame(self, frame: p.Frame) -> None:
         _LOGGER.debug("rx %s", frame.raw.hex(" "))
-        if frame.cmd == p.CMD_QUERY_STATE:
-            try:
-                self.state = p.parse_state(frame.payload)
-                self._notify_listeners("state")
-            except ValueError:
-                _LOGGER.warning("bad state payload: %s", frame.payload.hex(" "))
-        elif frame.cmd == p.CMD_SETTINGS:
-            try:
-                self.settings = p.parse_settings(frame.payload)
-                self._notify_listeners("settings")
-            except ValueError:
-                _LOGGER.warning("bad settings payload: %s", frame.payload.hex(" "))
-        elif frame.cmd == p.CMD_SCHEDULES:
-            try:
-                self.schedules = p.parse_schedules(frame.payload)
-                self._notify_listeners("schedules")
-            except ValueError:
-                _LOGGER.warning("bad schedules payload: %s", frame.payload.hex(" "))
-        elif frame.cmd == p.CMD_ALARM:
-            self.last_alarm = p.parse_alarm(frame.payload)
-            self._notify_listeners("alarm")
-        elif frame.cmd == p.CMD_PAUSE_NOTICE:
-            self.last_pause_notice = p.parse_pause_notice(frame.payload)
-            self._notify_listeners("pause_notice")
+        if frame.code == p.CODE_SUCCESS:
+            if frame.cmd == p.CMD_QUERY_STATE:
+                try:
+                    self.state = p.parse_state(frame.payload)
+                    self.state_received_at = datetime.now(timezone.utc)
+                    self._notify_listeners("state")
+                except ValueError:
+                    _LOGGER.warning("bad state payload: %s", frame.payload.hex(" "))
+            elif frame.cmd == p.CMD_SETTINGS:
+                try:
+                    self.settings = p.parse_settings(frame.payload)
+                    self._notify_listeners("settings")
+                except ValueError:
+                    _LOGGER.warning("bad settings payload: %s", frame.payload.hex(" "))
+            elif frame.cmd == p.CMD_SCHEDULES:
+                try:
+                    self.schedules = p.parse_schedules(frame.payload)
+                    self._notify_listeners("schedules")
+                except ValueError:
+                    _LOGGER.warning("bad schedules payload: %s", frame.payload.hex(" "))
+            elif frame.cmd == p.CMD_ALARM:
+                self.last_alarm = p.parse_alarm(frame.payload)
+                self._notify_listeners("alarm")
+            elif frame.cmd == p.CMD_PAUSE_NOTICE:
+                self.last_pause_notice = p.parse_pause_notice(frame.payload)
+                self._notify_listeners("pause_notice")
+        else:
+            _LOGGER.debug(
+                "ignoring non-success frame cmd=%#04x code=%s",
+                frame.cmd,
+                frame.code,
+            )
 
         future = self._pending.pop(frame.cmd, None)
         if future is not None and not future.done():
@@ -309,7 +337,7 @@ class PumpConnection:
         try:
             parsed = p.parse_state(frame.payload)
         except ValueError as err:
-            raise PumpError(f"invalid state reply: {err}") from err
+            raise PumpProtocolError(f"invalid state reply: {err}") from err
         # _handle_frame owns the cache; a newer report may have advanced it.
         return self.state if self.state is not None else parsed
 
@@ -318,7 +346,7 @@ class PumpConnection:
         try:
             parsed = p.parse_settings(frame.payload)
         except ValueError as err:
-            raise PumpError(f"invalid settings reply: {err}") from err
+            raise PumpProtocolError(f"invalid settings reply: {err}") from err
         return self.settings if self.settings is not None else parsed
 
     async def _control(self, **changes: Any) -> None:
@@ -358,10 +386,10 @@ class PumpConnection:
                     "command was not acknowledged and state could not be read"
                 ) from None
 
-    def _state_or_default(self) -> p.PumpState:
-        return self.state or p.PumpState(
-            work_mode=p.WORK_MODE_CONSTANT, wave_mode=1, grade=1, wave_level=1
-        )
+    def _require_state(self) -> p.PumpState:
+        if self.state is None:
+            raise PumpError("no state observation available")
+        return self.state
 
     @staticmethod
     def _control_base(state: p.PumpState) -> dict[str, int]:
@@ -374,7 +402,7 @@ class PumpConnection:
         }
 
     async def async_turn_on(self) -> None:
-        state = self._state_or_default()
+        state = self._require_state()
         work_mode = state.work_mode or p.WORK_MODE_CONSTANT
         if work_mode in (p.WORK_MODE_CLOSE, p.WORK_MODE_SUCK):
             work_mode = p.WORK_MODE_CONSTANT
@@ -388,7 +416,7 @@ class PumpConnection:
         )
 
     async def async_turn_off(self) -> None:
-        state = self._state_or_default()
+        state = self._require_state()
         await self._control(
             run_mode=0,
             is_on=0,
@@ -401,7 +429,7 @@ class PumpConnection:
     async def async_set_work_mode(
         self, work_mode: int, *, feeding_level: int | None = None
     ) -> None:
-        state = self._state_or_default()
+        state = self._require_state()
         if feeding_level is None:
             feeding_level = state.feeding_level
         await self._control(
@@ -421,7 +449,7 @@ class PumpConnection:
         Flow level and Wave peak flow are the same device field. When the
         current mode is Wave, keep Wave; otherwise select Flow.
         """
-        state = self._state_or_default()
+        state = self._require_state()
         if wave is None:
             wave = state.work_mode == p.WORK_MODE_WAVE
         await self._control(
@@ -434,7 +462,7 @@ class PumpConnection:
 
     async def async_set_wave_level(self, level: int) -> None:
         """Set waveLevel and select Wave mode."""
-        state = self._state_or_default()
+        state = self._require_state()
         await self._control(
             run_mode=2,
             is_on=1,
@@ -444,7 +472,7 @@ class PumpConnection:
         )
 
     async def async_set_wave_pattern(self, wave_mode: int) -> None:
-        state = self._state_or_default()
+        state = self._require_state()
         await self._control(
             run_mode=2,
             is_on=1,
@@ -462,7 +490,7 @@ class PumpConnection:
         ``start=False`` only stores the duration and preserves the current
         mode/on state.
         """
-        state = self._state_or_default()
+        state = self._require_state()
         await self._control(
             run_mode=2 if start else state.run_mode,
             is_on=1 if start else int(state.is_on),
@@ -472,10 +500,10 @@ class PumpConnection:
         )
 
     async def async_set_settings(self, settings: p.PumpSettings) -> None:
+        """Request settings; reported settings update only via _handle_frame."""
         await self._request(
             self._frame(
                 p.CMD_SETTINGS, p.encode_settings(settings), cmd_type=p.CMD_TYPE_WRITE
             ),
             p.CMD_SETTINGS,
         )
-        self.settings = settings

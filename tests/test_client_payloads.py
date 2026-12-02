@@ -52,6 +52,38 @@ def _load_package() -> tuple[object, object, object]:
 PROTOCOL, CLIENT, _ = _load_package()
 
 
+class FakeGattClient:
+    """Minimal GATT transport that delivers frames through _on_notify."""
+
+    def __init__(self, client) -> None:
+        self.client = client
+        self.is_connected = True
+        self.writes: list[bytes] = []
+        self.on_write = None
+
+    async def write_gatt_char(self, _uuid, data, response: bool = True) -> None:
+        self.writes.append(bytes(data))
+        if self.on_write is not None:
+            self.on_write(bytes(data))
+
+    async def stop_notify(self, _uuid) -> None:
+        pass
+
+    async def disconnect(self) -> None:
+        self.is_connected = False
+
+
+def _state_payload(is_on: int) -> bytes:
+    return bytes([0, 0, is_on, 0, 0, 0, 0, 1, 1, 1, 1, 0, 0, 0, 0, 0])
+
+
+def _attach_transport(client):
+    transport = FakeGattClient(client)
+    client._client = transport
+    client._disconnected = False
+    return transport
+
+
 class ClientPayloadTests(unittest.IsolatedAsyncioTestCase):
     async def test_zero_levels_are_preserved(self) -> None:
         client = CLIENT.PumpConnection("fake", "Test Pump")
@@ -153,6 +185,157 @@ class ClientPayloadTests(unittest.IsolatedAsyncioTestCase):
             return PROTOCOL.parse_frame(settings_reply)
 
         client._request = fake_settings_request
+        settings = await client.async_query_settings()
+        self.assertEqual(settings.dormancy, 1)
+        self.assertEqual(client.settings.dormancy, 1)
+
+    async def test_real_query_reply_then_report(self) -> None:
+        client = CLIENT.PumpConnection("fake", "Test Pump")
+        transport = _attach_transport(client)
+        reply = PROTOCOL.build_frame(
+            PROTOCOL.CMD_QUERY_STATE, _state_payload(1), device_type=2
+        )
+        report = PROTOCOL.build_frame(
+            PROTOCOL.CMD_QUERY_STATE,
+            _state_payload(0),
+            device_type=2,
+            cmd_type=0x20,
+        )
+        transport.on_write = lambda _data: client._on_notify(
+            None, bytearray(reply + report)
+        )
+
+        state = await client.async_query_state()
+        self.assertFalse(state.is_on)
+        self.assertFalse(client.state.is_on)
+        self.assertIsNotNone(client.state_received_at)
+
+    async def test_settings_write_does_not_replace_newer_report(self) -> None:
+        client = CLIENT.PumpConnection("fake", "Test Pump")
+        transport = _attach_transport(client)
+        requested = PROTOCOL.PumpSettings(dormancy=0, buzzing_enable=1)
+        ack = PROTOCOL.build_frame(
+            PROTOCOL.CMD_SETTINGS,
+            PROTOCOL.encode_settings(requested),
+            device_type=2,
+        )
+        newer = PROTOCOL.build_frame(
+            PROTOCOL.CMD_SETTINGS,
+            PROTOCOL.encode_settings(
+                PROTOCOL.PumpSettings(dormancy=1, buzzing_enable=1)
+            ),
+            device_type=2,
+            cmd_type=0x20,
+        )
+        transport.on_write = lambda _data: client._on_notify(
+            None, bytearray(ack + newer)
+        )
+
+        await client.async_set_settings(requested)
+        self.assertEqual(client.settings.dormancy, 1)
+
+    async def test_disconnect_fails_pending_request_promptly(self) -> None:
+        client = CLIENT.PumpConnection("fake", "Test Pump")
+        transport = _attach_transport(client)
+        transport.on_write = lambda _data: client._on_disconnect(None)
+
+        with self.assertRaises(CLIENT.PumpNotConnected):
+            await client.async_query_state()
+
+    async def test_malformed_or_rejected_reply_keeps_observation(self) -> None:
+        client = CLIENT.PumpConnection("fake", "Test Pump")
+        transport = _attach_transport(client)
+        client.state = PROTOCOL.PumpState(is_on=True, work_mode=1, grade=5)
+        malformed = PROTOCOL.build_frame(
+            PROTOCOL.CMD_QUERY_STATE, b"\x00", device_type=2
+        )
+        transport.on_write = lambda _data: client._on_notify(
+            None, bytearray(malformed)
+        )
+        with self.assertLogs(CLIENT._LOGGER, level="WARNING"):
+            with self.assertRaises(CLIENT.PumpProtocolError):
+                await client.async_query_state()
+        self.assertTrue(client.state.is_on)
+
+        rejected = PROTOCOL.build_frame(
+            PROTOCOL.CMD_QUERY_STATE,
+            _state_payload(0),
+            device_type=2,
+            cmd_type=0x21,
+        )
+        transport.on_write = lambda _data: client._on_notify(
+            None, bytearray(rejected)
+        )
+        with self.assertRaises(CLIENT.PumpCommandError):
+            await client.async_query_state()
+        self.assertTrue(client.state.is_on)
+
+        client.settings = PROTOCOL.PumpSettings(dormancy=1, buzzing_enable=1)
+        malformed_settings = PROTOCOL.build_frame(
+            PROTOCOL.CMD_SETTINGS, b"\x00", device_type=2
+        )
+        transport.on_write = lambda _data: client._on_notify(
+            None, bytearray(malformed_settings)
+        )
+        with self.assertLogs(CLIENT._LOGGER, level="WARNING"):
+            with self.assertRaises(CLIENT.PumpProtocolError):
+                await client.async_query_settings()
+        self.assertEqual(client.settings.dormancy, 1)
+
+        rejected_settings = PROTOCOL.build_frame(
+            PROTOCOL.CMD_SETTINGS,
+            PROTOCOL.encode_settings(PROTOCOL.PumpSettings(dormancy=0)),
+            device_type=2,
+            cmd_type=0x21,
+        )
+        transport.on_write = lambda _data: client._on_notify(
+            None, bytearray(rejected_settings)
+        )
+        with self.assertRaises(CLIENT.PumpCommandError):
+            await client.async_query_settings()
+        self.assertEqual(client.settings.dormancy, 1)
+
+    async def test_control_disconnect_fails(self) -> None:
+        client = CLIENT.PumpConnection("fake", "Test Pump")
+        transport = _attach_transport(client)
+        client.state = PROTOCOL.PumpState(
+            is_on=True, work_mode=1, grade=5, wave_level=1, wave_mode=1
+        )
+        transport.on_write = lambda _data: client._on_disconnect(None)
+        with self.assertRaises(CLIENT.PumpNotConnected):
+            await client.async_turn_on()
+
+    async def test_settings_disconnect_fails(self) -> None:
+        client = CLIENT.PumpConnection("fake", "Test Pump")
+        transport = _attach_transport(client)
+        transport.on_write = lambda _data: client._on_disconnect(None)
+        with self.assertRaises(CLIENT.PumpNotConnected):
+            await client.async_set_settings(
+                PROTOCOL.PumpSettings(dormancy=1, buzzing_enable=1)
+            )
+
+    async def test_real_settings_query_reply_then_report(self) -> None:
+        client = CLIENT.PumpConnection("fake", "Test Pump")
+        transport = _attach_transport(client)
+        reply = PROTOCOL.build_frame(
+            PROTOCOL.CMD_SETTINGS,
+            PROTOCOL.encode_settings(
+                PROTOCOL.PumpSettings(dormancy=0, buzzing_enable=1)
+            ),
+            device_type=2,
+        )
+        report = PROTOCOL.build_frame(
+            PROTOCOL.CMD_SETTINGS,
+            PROTOCOL.encode_settings(
+                PROTOCOL.PumpSettings(dormancy=1, buzzing_enable=0)
+            ),
+            device_type=2,
+            cmd_type=0x20,
+        )
+        transport.on_write = lambda _data: client._on_notify(
+            None, bytearray(reply + report)
+        )
+
         settings = await client.async_query_settings()
         self.assertEqual(settings.dormancy, 1)
         self.assertEqual(client.settings.dormancy, 1)
