@@ -50,6 +50,18 @@
           "schedule": "mdi:calendar-clock",
           "temporary": "mdi:timer-outline"
         }
+      },
+      "red_channel": {
+        "default": "mdi:led-on"
+      },
+      "white_channel": {
+        "default": "mdi:led-on"
+      },
+      "green_channel": {
+        "default": "mdi:led-on"
+      },
+      "blue_channel": {
+        "default": "mdi:led-on"
       }
     },
     "switch": {

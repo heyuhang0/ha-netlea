@@ -229,7 +229,9 @@ class LightStateTests(unittest.TestCase):
         self.assertEqual(control(0, 6), "temporary")
 
     def test_ota_version(self) -> None:
-        self.assertEqual(PROTOCOL.parse_ota_version(bytes.fromhex("aa810301")), "0103")
+        # The values read from the SG-2500 pump and SG-600 light (app shows 18, 75).
+        self.assertEqual(PROTOCOL.parse_ota_version(bytes.fromhex("aa8112000000")), "18")
+        self.assertEqual(PROTOCOL.parse_ota_version(bytes.fromhex("aa814b000000")), "75")
         self.assertIsNone(PROTOCOL.parse_ota_version(bytes.fromhex("aa82")))
         self.assertIsNone(PROTOCOL.parse_ota_version(b""))
 

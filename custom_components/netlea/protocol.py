@@ -518,12 +518,13 @@ def encode_set_token(
 def parse_ota_version(data: bytes) -> str | None:
     """Firmware version from the reply to the OTA query (AA01 on FFFD).
 
-    Like the app's SkyOta: a reply ``AA 81 <bytes>`` carries the version as
-    the hex of ``<bytes>`` in reverse order (e.g. ``AA 81 03 01`` -> "0103").
+    The app (SkyOta) reads a reply ``AA 81 <bytes>`` as the hex of
+    ``<bytes>`` in reverse order, and shows WiFi-flag devices' versions as
+    that hex parsed to decimal: ``AA 81 4b 00 00 00`` -> "75".
     """
     if len(data) < 3 or data[0] != 0xAA or data[1] != 0x81:
         return None
-    return "".join(f"{b:02x}" for b in reversed(data[2:]))
+    return str(int.from_bytes(data[2:], "little"))
 
 
 # ---------------------------------------------------------------------------

@@ -97,12 +97,6 @@ class NetleaLight(NetleaEntity, LightEntity, RestoreEntity):
         custom = caps.as_custom(setting)
         return caps.rgbw(custom) if custom is not None else None
 
-    @property
-    def extra_state_attributes(self) -> dict[str, Any] | None:
-        """The raw channel bytes the light reports, e.g. R, W, G, B, F."""
-        channels = self.coordinator.channels
-        return {"channels": channels} if channels is not None else None
-
     # -- commands -------------------------------------------------------------
 
     async def async_turn_on(self, **kwargs: Any) -> None:

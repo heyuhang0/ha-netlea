@@ -19,6 +19,14 @@ from .entity import NetleaEntity
 from .light_coordinator import NetleaLightCoordinator
 from .pump_coordinator import NetleaPumpCoordinator
 
+# Raw light channels (as the light reports them) -> sensor translation keys.
+CHANNEL_SENSOR_KEYS = {
+    "R": "red_channel",
+    "W": "white_channel",
+    "G": "green_channel",
+    "B": "blue_channel",
+}
+
 
 async def async_setup_entry(
     hass: HomeAssistant, entry: ConfigEntry, async_add_entities: AddEntitiesCallback
@@ -31,6 +39,11 @@ async def async_setup_entry(
         ]
         if coordinator.capabilities.has_fan:
             light.append(NetleaLightFanLevelSensor(coordinator))
+        light.extend(
+            NetleaLightChannelSensor(coordinator, name, key)
+            for name, key in CHANNEL_SENSOR_KEYS.items()
+            if name in coordinator.capabilities.channels
+        )
         async_add_entities(light)
         return
     entities: list[SensorEntity] = [
@@ -154,3 +167,23 @@ class NetleaLightControlSensor(NetleaEntity, SensorEntity):
     @property
     def native_value(self) -> str | None:
         return self.coordinator.control
+
+
+class NetleaLightChannelSensor(NetleaEntity, SensorEntity):
+    """One raw channel value the light reports (0 while off); for diagnosis."""
+
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _attr_entity_registry_enabled_default = False
+    _attr_state_class = SensorStateClass.MEASUREMENT
+
+    coordinator: NetleaLightCoordinator
+
+    def __init__(self, coordinator: NetleaLightCoordinator, channel: str, key: str) -> None:
+        super().__init__(coordinator, key)
+        self._channel = channel
+        self._attr_translation_key = key
+
+    @property
+    def native_value(self) -> int | None:
+        channels = self.coordinator.channels
+        return channels.get(self._channel) if channels is not None else None

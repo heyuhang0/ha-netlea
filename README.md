@@ -106,10 +106,11 @@ Feed and Pause stop the pump. Purge is exposed only for models that have it
 
 | Entity | Type | Notes |
 |---|---|---|
-| Light | light | Main entity, named after the device (`light.<device>`). Attribute `channels`: the raw channel values the light reports (e.g. R, W, G, B and fan PWM) |
+| Light | light | Main entity, named after the device (`light.<device>`) |
 | Estimated power | sensor | From the app's tables; 0 W when off |
 | Fan level | diagnostic sensor | 0–10, as the light reports it (models with a fan) |
 | Control | diagnostic sensor | Manual, Light's schedule (a schedule stored on the light is running) or Temporary override |
+| Red / White / Green / Blue channel | diagnostic sensors, disabled by default | The raw channel values the light reports (0 while off) |
 
 How the light entity maps to the app:
 
