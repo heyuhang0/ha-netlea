@@ -55,8 +55,9 @@ jobs:
         run: |
           python - <<'PY'
           import importlib
-          for module in ("", ".config_flow", ".coordinator", ".switch", ".select",
-                         ".number", ".sensor", ".binary_sensor"):
-              importlib.import_module("custom_components.netlea_pump" + module)
+          for module in ("", ".config_flow", ".coordinator", ".pump_coordinator",
+                         ".light_coordinator", ".switch", ".select", ".number",
+                         ".sensor", ".binary_sensor", ".light"):
+              importlib.import_module("custom_components.netlea" + module)
           print("all modules import on Home Assistant 2026.11.0")
           PY

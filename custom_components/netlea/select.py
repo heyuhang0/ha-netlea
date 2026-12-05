@@ -11,8 +11,8 @@ from homeassistant.helpers.restore_state import RestoreEntity
 
 from .catalog import MODE_WORK_MODES, WAVE_PATTERN_KEYS, WORK_MODE_KEYS
 from .const import DOMAIN
-from .coordinator import NetleaPumpCoordinator
-from .entity import NetleaPumpEntity
+from .pump_coordinator import NetleaPumpCoordinator
+from .entity import NetleaEntity
 
 SENSITIVITY_OPTIONS = ("off", "level_1", "level_2", "level_3", "level_4")
 PAUSE_OPTIONS = ("off", "1h", "2h", "3h", "4h", "5h", "6h", "7h", "8h", "9h", "10h")
@@ -33,11 +33,10 @@ async def async_setup_entry(
     async_add_entities(entities)
 
 
-class NetleaPumpModeSelect(NetleaPumpEntity, SelectEntity):
+class NetleaPumpModeSelect(NetleaEntity, SelectEntity):
     """Flow / Wave / Feed / Pause (+ Purge when present)."""
 
     _attr_translation_key = "mode"
-    _attr_icon = "mdi:pump"
 
     def __init__(self, coordinator: NetleaPumpCoordinator) -> None:
         super().__init__(coordinator, "mode")
@@ -54,11 +53,10 @@ class NetleaPumpModeSelect(NetleaPumpEntity, SelectEntity):
         await self.coordinator.async_set_work_mode(work_mode)
 
 
-class NetleaPumpFeedDurationSelect(NetleaPumpEntity, SelectEntity, RestoreEntity):
+class NetleaPumpFeedDurationSelect(NetleaEntity, SelectEntity, RestoreEntity):
     """Feed duration from the model's exact feed-time list."""
 
     _attr_translation_key = "feed_duration"
-    _attr_icon = "mdi:fish"
 
     def __init__(self, coordinator: NetleaPumpCoordinator) -> None:
         super().__init__(coordinator, "feed_duration")
@@ -95,11 +93,10 @@ class NetleaPumpFeedDurationSelect(NetleaPumpEntity, SelectEntity, RestoreEntity
         await self.coordinator.async_set_feed_duration(level)
 
 
-class NetleaPumpWavePatternSelect(NetleaPumpEntity, SelectEntity):
+class NetleaPumpWavePatternSelect(NetleaEntity, SelectEntity):
     """waveMode: pulse / tide / turbulence."""
 
     _attr_translation_key = "wave_pattern"
-    _attr_icon = "mdi:waves"
 
     def __init__(self, coordinator: NetleaPumpCoordinator) -> None:
         super().__init__(coordinator, "wave_pattern")
@@ -118,11 +115,10 @@ class NetleaPumpWavePatternSelect(NetleaPumpEntity, SelectEntity):
         raise ValueError(f"unknown wave pattern: {option}")
 
 
-class NetleaPumpAlarmSensitivitySelect(NetleaPumpEntity, SelectEntity):
+class NetleaPumpAlarmSensitivitySelect(NetleaEntity, SelectEntity):
     """Alarm sensitivity: off or levels 1–4."""
 
     _attr_translation_key = "alarm_sensitivity"
-    _attr_icon = "mdi:tune"
     _attr_entity_category = EntityCategory.CONFIG
     _attr_options = list(SENSITIVITY_OPTIONS)
 
@@ -150,11 +146,10 @@ class NetleaPumpAlarmSensitivitySelect(NetleaPumpEntity, SelectEntity):
         await self.coordinator.async_update_settings(sensitivity=value)
 
 
-class NetleaPumpPauseTimeoutSelect(NetleaPumpEntity, SelectEntity):
+class NetleaPumpPauseTimeoutSelect(NetleaEntity, SelectEntity):
     """Pause timeout: off or 1–10 hours."""
 
     _attr_translation_key = "pause_timeout"
-    _attr_icon = "mdi:timer-pause-outline"
     _attr_entity_category = EntityCategory.CONFIG
     _attr_options = list(PAUSE_OPTIONS)
 

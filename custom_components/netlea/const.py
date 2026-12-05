@@ -1,6 +1,6 @@
-"""Constants for the Netlea pump integration."""
+"""Constants for the Netlea integration."""
 
-DOMAIN = "netlea_pump"
+DOMAIN = "netlea"
 
 MANUFACTURER = "Netlea"
 
@@ -11,7 +11,6 @@ CONF_SYS_CONFIG_ID = "sys_config_id"
 CONF_DEVICE_TYPE = "device_type"
 CONF_TOKEN = "token"
 
-DEFAULT_DEVICE_TYPE = 2
 DEFAULT_POLL_INTERVAL = 30
 
 SERVICE_UUID = "0000fffa-0000-1000-8000-00805f9b34fb"
@@ -20,4 +19,5 @@ WRITE_UUID = "0000ff02-0000-1000-8000-00805f9b34fb"
 NOTIFY_UUID = "0000ff01-0000-1000-8000-00805f9b34fb"
 OTA_NOTIFY_UUID = "0000fffd-0000-1000-8000-00805f9b34fb"
 
-PLATFORMS = ["binary_sensor", "number", "select", "sensor", "switch"]
+PUMP_PLATFORMS = ["binary_sensor", "number", "select", "sensor", "switch"]
+LIGHT_PLATFORMS = ["light", "sensor"]

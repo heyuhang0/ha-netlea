@@ -1,0 +1,294 @@
+"""Light codec, capability and coordinator tests.
+
+Frames are the ones captured from an SG-600-YDw11 while probing it.
+"""
+
+from __future__ import annotations
+
+import sys
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+
+from test_coordinator import BASE, LIGHT, PROTOCOL
+
+CATALOG = sys.modules[f"{BASE.__name__.rsplit('.', 1)[0]}.catalog"]
+CONNECTION = sys.modules[f"{BASE.__name__.rsplit('.', 1)[0]}.connection"]
+
+TOKEN = 1796480442
+
+
+def frame(cmd: int, body: bytes) -> str:
+    return PROTOCOL.build_frame(
+        cmd, body, device_type=PROTOCOL.DEVICE_TYPE_LAMP, cmd_type=PROTOCOL.CMD_TYPE_WRITE
+    ).hex(" ")
+
+
+class LightProtocolTests(unittest.TestCase):
+    def test_control_frames_match_capture(self) -> None:
+        custom = PROTOCOL.encode_light_control(
+            lamp_on=True, channels=(26, 11, 27, 36, 110), mode_id=12, grade=0
+        )
+        self.assertEqual(
+            frame(PROTOCOL.CMD_LIGHT_CONTROL, custom),
+            "5a 17 01 10 10 00 01 01 00 00 1a 0b 1b 24 6e e8 03 0c 00 00 00 00 5d",
+        )
+        off = PROTOCOL.encode_light_control(
+            lamp_on=False, channels=(17, 5, 5, 3, 100), mode_id=2, grade=1
+        )
+        self.assertEqual(
+            frame(PROTOCOL.CMD_LIGHT_CONTROL, off),
+            "5a 17 01 10 10 00 00 01 00 00 11 05 05 03 64 e8 03 02 01 00 00 00 03",
+        )
+
+    def test_token_and_query_frames_match_capture(self) -> None:
+        bind = PROTOCOL.encode_set_token(TOKEN, token_type=PROTOCOL.TOKEN_BIND, head=0)
+        login = PROTOCOL.encode_set_token(TOKEN, token_type=PROTOCOL.TOKEN_LOGIN, head=0x6A)
+        self.assertEqual(
+            frame(PROTOCOL.CMD_SET_TOKEN, bind), "5a 0d 01 06 10 00 00 6b 14 1d ba 00 d4"
+        )
+        self.assertEqual(
+            frame(PROTOCOL.CMD_SET_TOKEN, login), "5a 0d 01 06 10 00 01 6b 14 1d ba 6a 3f"
+        )
+        self.assertEqual(frame(PROTOCOL.CMD_LIGHT_QUERY, b"\x00"), "5a 08 01 15 10 00 00 88")
+
+    def test_parse_state_and_token_reply(self) -> None:
+        raw = bytes.fromhex(
+            "5a 26 01 14 00 00 01 00 00 01 00 01 11 05 05 03 64 00 00 01 00 00 00"
+            " 00 01 00 00 00 01 00 00 00 00 01 00 00 00 1e"
+        )
+        parsed = PROTOCOL.parse_frame(raw)
+        self.assertEqual(parsed.cmd, PROTOCOL.CMD_LIGHT_STATE)
+        state = PROTOCOL.parse_light_state(parsed.payload)
+        self.assertTrue(state.lamp_on)
+        self.assertEqual(state.lamp_mode, 0)
+        self.assertEqual(state.channels, (17, 5, 5, 3, 100))
+
+        self.assertTrue(PROTOCOL.parse_token_reply(bytes([1, 0])).accepted)
+        self.assertTrue(PROTOCOL.parse_token_reply(bytes([0, 0])).accepted)
+        self.assertFalse(PROTOCOL.parse_token_reply(bytes([1, 1])).accepted)
+
+
+class LightCapabilityTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.catalog = CATALOG.get_catalog()
+        model = self.catalog.detect_model("SG-600-YDw11")
+        assert model is not None
+        self.caps = self.catalog.capabilities(model)
+        assert self.caps is not None
+
+    def test_sg600_structure(self) -> None:
+        caps = self.caps
+        self.assertEqual(caps.channels, ("R", "W", "G", "B", "F"))
+        self.assertEqual(len(caps.scenes), 12)
+        self.assertEqual(caps.effect_keys[:3], ("stream", "paludarium", "south_america"))
+        self.assertTrue(caps.supports_custom)
+        self.assertTrue(caps.has_fan)
+        self.assertEqual(caps.power_max, 61.0)
+        self.assertEqual(caps.default_setting, CATALOG.SceneSetting(0, 9))
+
+    def test_every_light_model_is_supported(self) -> None:
+        lights = [model for model in self.catalog.models if model.is_light]
+        for model in lights:
+            self.assertIsNotNone(self.catalog.capabilities(model), model.name)
+        # A model with another channel order and no custom tables.
+        spot = self.catalog.capabilities(self.catalog.detect_model("SG-120-SDw11"))
+        self.assertEqual(spot.channels, ("W", "R", "B", "G", "F"))
+        self.assertFalse(spot.supports_custom)
+
+    def test_every_scene_is_translated(self) -> None:
+        import json
+
+        root = Path(__file__).resolve().parents[1] / "custom_components" / "netlea"
+        files = ("strings.json", "translations/en.json", "translations/zh-Hans.json")
+        translated = [
+            json.loads((root / name).read_text(encoding="utf-8"))["entity"]["light"]
+            ["light"]["state_attributes"]["effect"]["state"]
+            for name in files
+        ]
+        for model in self.catalog.models:
+            if not model.is_light:
+                continue
+            caps = self.catalog.capabilities(model)
+            self.assertEqual(len(set(caps.effect_keys)), len(caps.effect_keys), model.name)
+            for key in caps.effect_keys:
+                for name, states in zip(files, translated):
+                    self.assertIn(key, states, f"{model.name}: {key} not in {name}")
+
+    def test_scene_output_matches_capture(self) -> None:
+        out = self.caps.output(CATALOG.SceneSetting(1, 2))  # Paludarium level 2
+        self.assertEqual(out.channels, (11, 9, 16, 7, 100))
+        self.assertEqual((out.mode_id, out.grade, out.fan_level), (1, 2, 1))
+
+    def test_identify_scene_and_custom(self) -> None:
+        self.assertEqual(
+            self.caps.identify((17, 5, 5, 3, 100)), CATALOG.SceneSetting(2, 1)
+        )
+        self.assertIsNone(self.caps.identify((0, 0, 0, 0, 0)))
+        custom = self.caps.identify((26, 11, 27, 36, 110))
+        self.assertEqual(custom, CATALOG.CustomSetting((20, 10, 20, 30)))
+        out = self.caps.output(custom)
+        # Same bytes back; the fan is the app's floor for 15 W (level 2).
+        self.assertEqual(out.channels, (26, 11, 27, 36, 110))
+        self.assertEqual((out.mode_id, out.grade, out.fan_level), (12, 0, 2))
+        self.assertEqual(out.power, 15.0)
+
+    def test_identify_prefers_remembered_row(self) -> None:
+        moonlight = self.caps.scene_by_key("moonlight")
+        # Moonlight levels 2-5 share one row; the fan byte is ignored.
+        row = moonlight.row(3).colours
+        by_name = dict(zip(self.caps.colours, row))
+        wire = tuple(by_name.get(name, 100) for name in self.caps.channels)
+        prefer = CATALOG.SceneSetting(moonlight.mode_id, 4)
+        self.assertEqual(self.caps.identify(wire, prefer=prefer), prefer)
+        self.assertNotEqual(self.caps.identify(wire), prefer)
+
+    def test_custom_power_is_capped(self) -> None:
+        setting = self.caps.custom_from_rgbw((255, 255, 255, 255), 255)
+        out = self.caps.output(setting)
+        self.assertLessEqual(out.power, self.caps.power_max)
+        self.assertGreater(out.power, self.caps.power_max - 3)
+        self.assertEqual(len(set(setting.sliders)), 1)  # colour kept
+
+    def test_custom_fan_follows_app_floor(self) -> None:
+        for sliders in ((0, 0, 0, 5), (20, 10, 20, 30), (60, 51, 45, 39)):
+            out = self.caps.output(CATALOG.CustomSetting(sliders))
+            expected = self.caps.min_fan_level(out.power)
+            self.assertGreaterEqual(out.fan_level, expected, sliders)
+
+    def test_brightness_round_trips(self) -> None:
+        for scene in self.caps.scenes:
+            for row in scene.levels:
+                level = scene.level_for_brightness(scene.brightness(row.level))
+                self.assertEqual(scene.row(level), row, (scene.key, row.level))
+        custom = CATALOG.CustomSetting((20, 10, 20, 30))
+        back = self.caps.custom_from_rgbw(self.caps.rgbw(custom), self.caps.brightness(custom))
+        self.assertEqual(back, custom)
+
+
+def _entry() -> SimpleNamespace:
+    return SimpleNamespace(
+        title="Tank light",
+        entry_id="entry-light",
+        data={
+            "address": "E8:06:90:BE:9B:9A",
+            "name": "Tank light",
+            "model": "SG-600-YDw11",
+            "sys_config_id": 235,
+            "device_type": 1,
+            "token": TOKEN,
+        },
+        reauth_started=0,
+    )
+
+
+class FakeLightConnection:
+    def __init__(self, state) -> None:
+        self.is_connected = True
+        self.state = state
+        self.state_received_at = None
+        self.writes: list[dict] = []
+        self.refuse = False
+
+    async def async_control(self, *, lamp_on, channels, mode_id, grade) -> None:
+        if self.refuse:
+            raise CONNECTION.NetleaTokenRejected("not owner")
+        self.writes.append(
+            {"lamp_on": lamp_on, "channels": channels, "mode_id": mode_id, "grade": grade}
+        )
+        self.state = PROTOCOL.LightState(
+            state_type=1,
+            lamp_on=lamp_on,
+            lamp_mode=1,
+            pattern=1,
+            channels=channels if lamp_on else (0, 0, 0, 0, 0),
+        )
+
+    async def async_query_state(self):
+        return self.state
+
+    async def async_disconnect(self) -> None:
+        self.is_connected = False
+
+
+def _state(channels, on=True):
+    return PROTOCOL.LightState(
+        state_type=1, lamp_on=on, lamp_mode=1, pattern=1, channels=channels
+    )
+
+
+class LightCoordinatorTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self) -> None:
+        entry = _entry()
+
+        def start_reauth(_hass):
+            entry.reauth_started += 1
+
+        entry.async_start_reauth = start_reauth
+        self.entry = entry
+        self.coordinator = LIGHT.NetleaLightCoordinator(object(), entry)
+
+    def _attach(self, state) -> FakeLightConnection:
+        conn = FakeLightConnection(state)
+        self.coordinator._conn = conn
+        self.coordinator._handle_push(conn, "state")
+        return conn
+
+    async def test_snapshot_identifies_scene(self) -> None:
+        self._attach(_state((17, 5, 5, 3, 100)))
+        self.assertEqual(self.coordinator.setting, CATALOG.SceneSetting(2, 1))
+        self.assertEqual(self.coordinator.last_on, CATALOG.SceneSetting(2, 1))
+        self.assertEqual(self.coordinator.estimated_power, 3.0)
+
+    async def test_brightness_keeps_scene(self) -> None:
+        conn = self._attach(_state((17, 5, 5, 3, 100)))
+        await self.coordinator.async_turn_on(brightness=255)
+        self.assertEqual(conn.writes[-1]["mode_id"], 2)
+        self.assertEqual(conn.writes[-1]["grade"], 20)
+        self.assertEqual(self.coordinator.setting, CATALOG.SceneSetting(2, 20))
+
+    async def test_effect_keeps_level(self) -> None:
+        conn = self._attach(_state((17, 5, 5, 3, 100)))
+        await self.coordinator.async_turn_on(effect="paludarium")
+        self.assertEqual(conn.writes[-1]["channels"], (7, 4, 8, 5, 100))
+        self.assertEqual((conn.writes[-1]["mode_id"], conn.writes[-1]["grade"]), (1, 1))
+
+    async def test_off_then_on_restores(self) -> None:
+        conn = self._attach(_state((17, 5, 5, 3, 100)))
+        await self.coordinator.async_turn_off()
+        self.assertEqual(
+            conn.writes[-1],
+            {"lamp_on": False, "channels": (17, 5, 5, 3, 100), "mode_id": 2, "grade": 1},
+        )
+        self.assertFalse(self.coordinator.is_on)
+        self.assertEqual(self.coordinator.estimated_power, 0.0)
+        await self.coordinator.async_turn_on()
+        self.assertEqual(conn.writes[-1]["lamp_on"], True)
+        self.assertEqual(conn.writes[-1]["channels"], (17, 5, 5, 3, 100))
+
+    async def test_colour_switches_to_custom(self) -> None:
+        conn = self._attach(_state((17, 5, 5, 3, 100)))
+        await self.coordinator.async_turn_on(rgbw=(255, 0, 0, 0), brightness=128)
+        write = conn.writes[-1]
+        self.assertEqual((write["mode_id"], write["grade"]), (12, 0))
+        self.assertGreater(write["channels"][0], 0)
+        self.assertEqual(write["channels"][1:4], (0, 0, 0))
+        self.assertIsInstance(self.coordinator.setting, CATALOG.CustomSetting)
+
+    async def test_unknown_effect_is_rejected(self) -> None:
+        conn = self._attach(_state((17, 5, 5, 3, 100)))
+        with self.assertRaises(BASE.HomeAssistantError):
+            await self.coordinator.async_turn_on(effect="Disco")
+        self.assertEqual(conn.writes, [])
+
+    async def test_not_owner_starts_reauth(self) -> None:
+        conn = self._attach(_state((17, 5, 5, 3, 100)))
+        conn.refuse = True
+        with self.assertRaises(BASE.HomeAssistantError) as ctx:
+            await self.coordinator.async_turn_on(brightness=10)
+        self.assertEqual(ctx.exception.translation_key, "not_owner")
+        self.assertEqual(self.entry.reauth_started, 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

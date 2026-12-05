@@ -8,8 +8,8 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .const import DOMAIN
-from .coordinator import NetleaPumpCoordinator
-from .entity import NetleaPumpEntity
+from .pump_coordinator import NetleaPumpCoordinator
+from .entity import NetleaEntity
 
 
 async def async_setup_entry(
@@ -24,11 +24,10 @@ async def async_setup_entry(
     async_add_entities(entities)
 
 
-class NetleaPumpFlowLevelNumber(NetleaPumpEntity, NumberEntity):
+class NetleaPumpFlowLevelNumber(NetleaEntity, NumberEntity):
     """Shared `grade` field: Flow level and Wave peak flow."""
 
     _attr_translation_key = "flow_level"
-    _attr_icon = "mdi:speedometer"
     _attr_native_step = 1
     _attr_mode = NumberMode.SLIDER
 
@@ -49,11 +48,10 @@ class NetleaPumpFlowLevelNumber(NetleaPumpEntity, NumberEntity):
         await self.coordinator.async_set_flow_level(int(value))
 
 
-class NetleaPumpWavePeriodLevelNumber(NetleaPumpEntity, NumberEntity):
+class NetleaPumpWavePeriodLevelNumber(NetleaEntity, NumberEntity):
     """Raw `waveLevel`; the app calls this Wave duration."""
 
     _attr_translation_key = "wave_period_level"
-    _attr_icon = "mdi:waves-arrow-up"
     _attr_native_step = 1
     _attr_mode = NumberMode.SLIDER
 

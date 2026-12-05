@@ -1,0 +1,69 @@
+{
+  "entity": {
+    "number": {
+      "flow_level": {
+        "default": "mdi:speedometer"
+      },
+      "wave_period_level": {
+        "default": "mdi:waves-arrow-up"
+      }
+    },
+    "select": {
+      "mode": {
+        "default": "mdi:pump",
+        "state": {
+          "wave": "mdi:waves",
+          "feed": "mdi:fish",
+          "pause": "mdi:pause-circle-outline",
+          "purge": "mdi:air-filter"
+        }
+      },
+      "feed_duration": {
+        "default": "mdi:fish"
+      },
+      "wave_pattern": {
+        "default": "mdi:waves"
+      },
+      "alarm_sensitivity": {
+        "default": "mdi:tune"
+      },
+      "pause_timeout": {
+        "default": "mdi:timer-pause-outline"
+      }
+    },
+    "sensor": {
+      "feed_end_time": {
+        "default": "mdi:fish"
+      },
+      "estimated_power": {
+        "default": "mdi:flash"
+      },
+      "error_code": {
+        "default": "mdi:alert-circle-outline"
+      }
+    },
+    "switch": {
+      "power": {
+        "default": "mdi:pump",
+        "state": {
+          "off": "mdi:pump-off"
+        }
+      },
+      "screen_sleep": {
+        "default": "mdi:sleep"
+      },
+      "button_lock": {
+        "default": "mdi:lock-outline",
+        "state": {
+          "off": "mdi:lock-open-variant-outline"
+        }
+      },
+      "buzzer": {
+        "default": "mdi:volume-high",
+        "state": {
+          "off": "mdi:volume-off"
+        }
+      }
+    }
+  }
+}

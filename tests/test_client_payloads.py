@@ -14,7 +14,7 @@ PACKAGE = "netlea_client_test"
 
 def _load_package() -> tuple[object, object, object]:
     package = types.ModuleType(PACKAGE)
-    package.__path__ = [str(ROOT / "custom_components" / "netlea_pump")]
+    package.__path__ = [str(ROOT / "custom_components" / "netlea")]
     sys.modules[PACKAGE] = package
 
     # Stub the BLE imports; these tests only exercise payload construction.
@@ -35,7 +35,7 @@ def _load_package() -> tuple[object, object, object]:
 
     def load(name: str, filename: str):
         spec = importlib.util.spec_from_file_location(
-            f"{PACKAGE}.{name}", ROOT / "custom_components" / "netlea_pump" / filename
+            f"{PACKAGE}.{name}", ROOT / "custom_components" / "netlea" / filename
         )
         assert spec is not None and spec.loader is not None
         module = importlib.util.module_from_spec(spec)
@@ -45,6 +45,7 @@ def _load_package() -> tuple[object, object, object]:
 
     protocol = load("protocol", "protocol.py")
     load("const", "const.py")
+    load("connection", "connection.py")
     client = load("pump_client", "pump_client.py")
     return protocol, client, bleak_exc
 
@@ -122,9 +123,9 @@ class ClientPayloadTests(unittest.IsolatedAsyncioTestCase):
             )
 
         client._request = fake_request
-        with self.assertRaises(CLIENT.PumpError):
+        with self.assertRaises(CLIENT.NetleaError):
             await client.async_query_state()
-        with self.assertRaises(CLIENT.PumpError):
+        with self.assertRaises(CLIENT.NetleaError):
             await client.async_query_settings()
 
     async def test_query_does_not_overwrite_newer_report(self) -> None:
@@ -217,7 +218,7 @@ class ClientPayloadTests(unittest.IsolatedAsyncioTestCase):
         transport = _attach_transport(client)
         transport.on_write = lambda _data: client._on_disconnect(None)
 
-        with self.assertRaises(CLIENT.PumpNotConnected):
+        with self.assertRaises(CLIENT.NetleaNotConnected):
             await client.async_query_state()
 
     async def test_malformed_or_rejected_reply_keeps_observation(self) -> None:
@@ -231,7 +232,7 @@ class ClientPayloadTests(unittest.IsolatedAsyncioTestCase):
             None, bytearray(malformed)
         )
         with self.assertLogs(CLIENT._LOGGER, level="WARNING"):
-            with self.assertRaises(CLIENT.PumpProtocolError):
+            with self.assertRaises(CLIENT.NetleaProtocolError):
                 await client.async_query_state()
         self.assertTrue(client.state.is_on)
 
@@ -244,7 +245,7 @@ class ClientPayloadTests(unittest.IsolatedAsyncioTestCase):
         transport.on_write = lambda _data: client._on_notify(
             None, bytearray(rejected)
         )
-        with self.assertRaises(CLIENT.PumpCommandError):
+        with self.assertRaises(CLIENT.NetleaCommandError):
             await client.async_query_state()
         self.assertTrue(client.state.is_on)
 
@@ -256,7 +257,7 @@ class ClientPayloadTests(unittest.IsolatedAsyncioTestCase):
             None, bytearray(malformed_settings)
         )
         with self.assertLogs(CLIENT._LOGGER, level="WARNING"):
-            with self.assertRaises(CLIENT.PumpProtocolError):
+            with self.assertRaises(CLIENT.NetleaProtocolError):
                 await client.async_query_settings()
         self.assertEqual(client.settings.dormancy, 1)
 
@@ -269,7 +270,7 @@ class ClientPayloadTests(unittest.IsolatedAsyncioTestCase):
         transport.on_write = lambda _data: client._on_notify(
             None, bytearray(rejected_settings)
         )
-        with self.assertRaises(CLIENT.PumpCommandError):
+        with self.assertRaises(CLIENT.NetleaCommandError):
             await client.async_query_settings()
         self.assertEqual(client.settings.dormancy, 1)
 
@@ -280,14 +281,14 @@ class ClientPayloadTests(unittest.IsolatedAsyncioTestCase):
             is_on=True, work_mode=1, grade=5, wave_level=1, wave_mode=1
         )
         transport.on_write = lambda _data: client._on_disconnect(None)
-        with self.assertRaises(CLIENT.PumpNotConnected):
+        with self.assertRaises(CLIENT.NetleaNotConnected):
             await client.async_turn_on()
 
     async def test_settings_disconnect_fails(self) -> None:
         client = CLIENT.PumpConnection("fake", "Test Pump")
         transport = _attach_transport(client)
         transport.on_write = lambda _data: client._on_disconnect(None)
-        with self.assertRaises(CLIENT.PumpNotConnected):
+        with self.assertRaises(CLIENT.NetleaNotConnected):
             await client.async_set_settings(
                 PROTOCOL.PumpSettings(dormancy=1, buzzing_enable=1)
             )
@@ -374,7 +375,7 @@ class ClientPayloadTests(unittest.IsolatedAsyncioTestCase):
             )
 
         transport.on_write = reply
-        with self.assertRaises(CLIENT.PumpCommandError) as ctx:
+        with self.assertRaises(CLIENT.NetleaCommandError) as ctx:
             await client.async_set_work_mode(PROTOCOL.WORK_MODE_WAVE)
         self.assertEqual(ctx.exception.code, PROTOCOL.CODE_ALARM)
         self.assertEqual(client.state.error_code, 8)

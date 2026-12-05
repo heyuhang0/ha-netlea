@@ -1,0 +1,206 @@
+{
+  "config": {
+    "flow_title": "{name}",
+    "step": {
+      "bluetooth_confirm": {
+        "title": "添加水泵",
+        "description": "是否添加 {name}？\n\n型号：{model}\n地址：{address}\n功能：{capabilities}",
+        "data": {
+          "name": "名称"
+        }
+      },
+      "light_confirm": {
+        "title": "添加灯具",
+        "description": "是否添加 {name}？\n\n型号：{model}\n地址：{address}\n功能：{capabilities}\n\nHome Assistant 将成为该灯具的所有者。Netlea App 将无法再控制它，除非在 App 中删除并重新添加（这会让 Home Assistant 失去控制）。",
+        "data": {
+          "name": "名称"
+        }
+      },
+      "user": {
+        "title": "选择 Netlea 设备",
+        "description": "请确保水泵或灯具已通电并在蓝牙范围内。",
+        "data": {
+          "address": "设备"
+        }
+      },
+      "reconfigure": {
+        "title": "重新识别 Netlea 设备",
+        "description": "选择设备以重新读取型号和功能。",
+        "data": {
+          "address": "设备"
+        }
+      },
+      "reauth_confirm": {
+        "title": "重新接管灯具",
+        "description": "{name} 已在 Netlea App 中重新添加，因此拒绝 Home Assistant 的控制。\n\n提交后 Home Assistant 将重新成为其所有者，Netlea App 将失去控制。"
+      }
+    },
+    "error": {
+      "cannot_connect": "无法连接灯具。请确认灯具已通电、在蓝牙范围内，且未连接 Netlea App。",
+      "bind_refused": "灯具拒绝与 Home Assistant 配对。"
+    },
+    "abort": {
+      "already_configured": "该设备已配置。",
+      "unsupported_model": "该蓝牙设备不是受支持的 Netlea 型号。",
+      "no_devices_found": "未发现受支持的 Netlea 设备。请确认设备已通电，且蓝牙适配器或代理在范围内。",
+      "reconfigure_successful": "设备已重新识别。",
+      "reauth_successful": "Home Assistant 已重新成为灯具的所有者。"
+    }
+  },
+  "entity": {
+    "binary_sensor": {
+      "problem": {
+        "name": "故障"
+      }
+    },
+    "light": {
+      "light": {
+        "state_attributes": {
+          "effect": {
+            "state": {
+              "stream": "溪流",
+              "paludarium": "水陆",
+              "south_america": "南美",
+              "algae": "爆藻",
+              "pure_white": "正白",
+              "high_cri": "高显指",
+              "sunset": "夕阳",
+              "moonlight": "月光",
+              "red_flame": "红焰",
+              "lake_blue": "湖蓝",
+              "purple": "紫霞",
+              "blue": "蓝调",
+              "ranchu": "兰寿金鱼",
+              "native_fish": "原生鱼",
+              "sun_simulation": "日光模拟",
+              "morning_light": "晨光",
+              "subtle": "淡雅",
+              "fresh": "清爽",
+              "red_plants": "红草",
+              "green_plants": "绿草",
+              "vibrant": "美艳",
+              "natural": "自然",
+              "buce": "辣椒榕",
+              "arowana": "龙鱼",
+              "african_cichlid": "三湖慈雕",
+              "noon": "正午",
+              "recommended": "达人推荐",
+              "ice_candy": "冰透糖心",
+              "colour_retention": "防徒上色",
+              "pure_white_at1": "正白（AT1）",
+              "pure_white_at5": "正白（AT5）",
+              "pure_white_at6": "正白（AT6）",
+              "pure_white_at7": "正白（AT7）",
+              "pure_white_rgb": "正白（RGB）"
+            }
+          }
+        }
+      }
+    },
+    "number": {
+      "flow_level": {
+        "name": "流量档位"
+      },
+      "wave_period_level": {
+        "name": "造浪周期档位"
+      }
+    },
+    "select": {
+      "mode": {
+        "name": "模式",
+        "state": {
+          "flow": "流量",
+          "wave": "造浪",
+          "feed": "喂食",
+          "pause": "暂停",
+          "purge": "排气"
+        }
+      },
+      "wave_pattern": {
+        "name": "造浪模式",
+        "state": {
+          "pulse": "脉冲",
+          "tide": "潮汐",
+          "turbulence": "乱流"
+        }
+      },
+      "alarm_sensitivity": {
+        "name": "报警灵敏度",
+        "state": {
+          "off": "关闭",
+          "level_1": "1档",
+          "level_2": "2档",
+          "level_3": "3档",
+          "level_4": "4档"
+        }
+      },
+      "pause_timeout": {
+        "name": "暂停超时",
+        "state": {
+          "off": "关闭",
+          "1h": "1小时",
+          "2h": "2小时",
+          "3h": "3小时",
+          "4h": "4小时",
+          "5h": "5小时",
+          "6h": "6小时",
+          "7h": "7小时",
+          "8h": "8小时",
+          "9h": "9小时",
+          "10h": "10小时"
+        }
+      },
+      "feed_duration": {
+        "name": "喂食时长"
+      }
+    },
+    "sensor": {
+      "feed_end_time": {
+        "name": "喂食结束时间"
+      },
+      "estimated_power": {
+        "name": "估算功率"
+      },
+      "error_code": {
+        "name": "错误代码"
+      }
+    },
+    "switch": {
+      "screen_sleep": {
+        "name": "屏幕休眠"
+      },
+      "button_lock": {
+        "name": "按键锁"
+      },
+      "buzzer": {
+        "name": "蜂鸣器"
+      }
+    }
+  },
+  "exceptions": {
+    "cannot_connect": {
+      "message": "无法连接 {name}。请检查设备是否通电并在蓝牙范围内。"
+    },
+    "no_response": {
+      "message": "{name} 没有响应。"
+    },
+    "disconnected": {
+      "message": "{name} 已断开连接，下次操作时会重新连接。"
+    },
+    "alarm": {
+      "message": "{name} 存在报警，拒绝了该操作。请查看“故障”和“错误代码”实体。"
+    },
+    "refused": {
+      "message": "{name} 拒绝了该操作。"
+    },
+    "not_owner": {
+      "message": "{name} 已与 Netlea App 配对，拒绝 Home Assistant 的控制。请在“设置 → 设备与服务”的重新认证提示中重新接管。"
+    },
+    "no_custom_colour": {
+      "message": "该灯具不支持自定义颜色，请选择场景（效果）。"
+    },
+    "unknown_effect": {
+      "message": "未知场景：{effect}。"
+    }
+  }
+}

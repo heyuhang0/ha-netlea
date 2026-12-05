@@ -1,4 +1,4 @@
-"""Sensors: feed end time, estimated power, wave period, error code."""
+"""Sensors: estimated power; pumps also feed end time and error code."""
 
 from __future__ import annotations
 
@@ -10,19 +10,23 @@ from homeassistant.components.sensor import (
     SensorStateClass,
 )
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import EntityCategory, UnitOfPower, UnitOfTime
+from homeassistant.const import EntityCategory, UnitOfPower
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .const import DOMAIN
-from .coordinator import NetleaPumpCoordinator
-from .entity import NetleaPumpEntity
+from .entity import NetleaEntity
+from .light_coordinator import NetleaLightCoordinator
+from .pump_coordinator import NetleaPumpCoordinator
 
 
 async def async_setup_entry(
     hass: HomeAssistant, entry: ConfigEntry, async_add_entities: AddEntitiesCallback
 ) -> None:
-    coordinator: NetleaPumpCoordinator = hass.data[DOMAIN][entry.entry_id]
+    coordinator = hass.data[DOMAIN][entry.entry_id]
+    if isinstance(coordinator, NetleaLightCoordinator):
+        async_add_entities([NetleaLightEstimatedPowerSensor(coordinator)])
+        return
     entities: list[SensorEntity] = [
         NetleaPumpFeedEndTimeSensor(coordinator),
         NetleaPumpErrorCodeSensor(coordinator),
@@ -32,16 +36,13 @@ async def async_setup_entry(
         or coordinator.capabilities.wave is not None
     ):
         entities.append(NetleaPumpEstimatedPowerSensor(coordinator))
-    if coordinator.capabilities.supports_wave_period:
-        entities.append(NetleaPumpWavePeriodSensor(coordinator))
     async_add_entities(entities)
 
 
-class NetleaPumpFeedEndTimeSensor(NetleaPumpEntity, SensorEntity):
+class NetleaPumpFeedEndTimeSensor(NetleaEntity, SensorEntity):
     """End of the active feed pause; unknown when not feeding."""
 
     _attr_translation_key = "feed_end_time"
-    _attr_icon = "mdi:fish"
     _attr_device_class = SensorDeviceClass.TIMESTAMP
 
     def __init__(self, coordinator: NetleaPumpCoordinator) -> None:
@@ -52,11 +53,10 @@ class NetleaPumpFeedEndTimeSensor(NetleaPumpEntity, SensorEntity):
         return self.coordinator.feed_end_time
 
 
-class NetleaPumpEstimatedPowerSensor(NetleaPumpEntity, SensorEntity):
+class NetleaPumpEstimatedPowerSensor(NetleaEntity, SensorEntity):
     """App-style estimated power: Flow/Wave table, otherwise 0 W."""
 
     _attr_translation_key = "estimated_power"
-    _attr_icon = "mdi:flash"
     _attr_device_class = SensorDeviceClass.POWER
     _attr_state_class = SensorStateClass.MEASUREMENT
     _attr_native_unit_of_measurement = UnitOfPower.WATT
@@ -78,29 +78,10 @@ class NetleaPumpEstimatedPowerSensor(NetleaPumpEntity, SensorEntity):
         }
 
 
-class NetleaPumpWavePeriodSensor(NetleaPumpEntity, SensorEntity):
-    """Full-cycle wave period derived from the raw wave level."""
-
-    _attr_translation_key = "wave_period"
-    _attr_icon = "mdi:sine-wave"
-    _attr_device_class = SensorDeviceClass.DURATION
-    _attr_native_unit_of_measurement = UnitOfTime.SECONDS
-    _attr_entity_category = EntityCategory.DIAGNOSTIC
-    _attr_suggested_display_precision = 1
-
-    def __init__(self, coordinator: NetleaPumpCoordinator) -> None:
-        super().__init__(coordinator, "wave_period")
-
-    @property
-    def native_value(self) -> float | None:
-        return self.coordinator.wave_period_seconds
-
-
-class NetleaPumpErrorCodeSensor(NetleaPumpEntity, SensorEntity):
+class NetleaPumpErrorCodeSensor(NetleaEntity, SensorEntity):
     """Raw errorCode; 0 means normal."""
 
     _attr_translation_key = "error_code"
-    _attr_icon = "mdi:alert-circle-outline"
     _attr_entity_category = EntityCategory.DIAGNOSTIC
 
     def __init__(self, coordinator: NetleaPumpCoordinator) -> None:
@@ -113,3 +94,22 @@ class NetleaPumpErrorCodeSensor(NetleaPumpEntity, SensorEntity):
     @property
     def extra_state_attributes(self) -> dict[str, str]:
         return {"description": self.coordinator.data.state.error_text}
+
+
+class NetleaLightEstimatedPowerSensor(NetleaEntity, SensorEntity):
+    """App-style estimated power: the scene or custom-colour tables; 0 W off."""
+
+    _attr_translation_key = "estimated_power"
+    _attr_device_class = SensorDeviceClass.POWER
+    _attr_state_class = SensorStateClass.MEASUREMENT
+    _attr_native_unit_of_measurement = UnitOfPower.WATT
+    _attr_suggested_display_precision = 0
+
+    coordinator: NetleaLightCoordinator
+
+    def __init__(self, coordinator: NetleaLightCoordinator) -> None:
+        super().__init__(coordinator, "estimated_power")
+
+    @property
+    def native_value(self) -> float | None:
+        return self.coordinator.estimated_power

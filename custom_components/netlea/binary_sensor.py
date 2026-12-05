@@ -11,8 +11,8 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .const import DOMAIN
-from .coordinator import NetleaPumpCoordinator
-from .entity import NetleaPumpEntity
+from .pump_coordinator import NetleaPumpCoordinator
+from .entity import NetleaEntity
 
 
 async def async_setup_entry(
@@ -22,7 +22,7 @@ async def async_setup_entry(
     async_add_entities([NetleaPumpProblemBinarySensor(coordinator)])
 
 
-class NetleaPumpProblemBinarySensor(NetleaPumpEntity, BinarySensorEntity):
+class NetleaPumpProblemBinarySensor(NetleaEntity, BinarySensorEntity):
     """On while the pump reports a non-zero errorCode."""
 
     _attr_translation_key = "problem"

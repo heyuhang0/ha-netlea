@@ -42,13 +42,21 @@ def _load_package() -> tuple[object, object, object]:
     class ConfigEntryError(Exception):
         pass
 
+    class ConfigEntryAuthFailed(Exception):
+        pass
+
     class HomeAssistantError(Exception):
         def __init__(self, *args, translation_key=None, **kwargs):
             super().__init__(*args)
             self.translation_key = translation_key
 
+    class ServiceValidationError(HomeAssistantError):
+        pass
+
     exceptions.ConfigEntryError = ConfigEntryError
+    exceptions.ConfigEntryAuthFailed = ConfigEntryAuthFailed
     exceptions.HomeAssistantError = HomeAssistantError
+    exceptions.ServiceValidationError = ServiceValidationError
 
     helpers = types.ModuleType("homeassistant.helpers")
     helpers.__path__ = []
@@ -122,12 +130,12 @@ def _load_package() -> tuple[object, object, object]:
     sys.modules["bleak_retry_connector"] = retry
 
     package = types.ModuleType(PACKAGE)
-    package.__path__ = [str(ROOT / "custom_components" / "netlea_pump")]
+    package.__path__ = [str(ROOT / "custom_components" / "netlea")]
     sys.modules[PACKAGE] = package
 
     def load(name: str, filename: str):
         spec = importlib.util.spec_from_file_location(
-            f"{PACKAGE}.{name}", ROOT / "custom_components" / "netlea_pump" / filename
+            f"{PACKAGE}.{name}", ROOT / "custom_components" / "netlea" / filename
         )
         assert spec is not None and spec.loader is not None
         module = importlib.util.module_from_spec(spec)
@@ -137,13 +145,17 @@ def _load_package() -> tuple[object, object, object]:
 
     protocol = load("protocol", "protocol.py")
     load("const", "const.py")
+    load("connection", "connection.py")
     client = load("pump_client", "pump_client.py")
+    load("light_client", "light_client.py")
     load("catalog", "catalog.py")
-    coordinator = load("coordinator", "coordinator.py")
-    return protocol, client, coordinator
+    base = load("coordinator", "coordinator.py")
+    coordinator = load("pump_coordinator", "pump_coordinator.py")
+    light = load("light_coordinator", "light_coordinator.py")
+    return protocol, client, base, coordinator, light
 
 
-PROTOCOL, CLIENT, COORDINATOR = _load_package()
+PROTOCOL, CLIENT, BASE, COORDINATOR, LIGHT = _load_package()
 
 
 def _entry() -> SimpleNamespace:
@@ -251,7 +263,7 @@ class CoordinatorTests(unittest.IsolatedAsyncioTestCase):
         conn.async_query_state = query_state
         self.coordinator._async_ensure_connected = ensure_connected
 
-        with self.assertRaises(COORDINATOR.UpdateFailed):
+        with self.assertRaises(BASE.UpdateFailed):
             await self.coordinator._async_update_data()
         self.assertIsNone(self.coordinator._conn)
         self.assertFalse(self.coordinator.last_update_success)
@@ -271,7 +283,7 @@ class CoordinatorTests(unittest.IsolatedAsyncioTestCase):
         conn.async_turn_on = turn_on
         self.coordinator._async_ensure_connected = lambda: _noop()
 
-        with self.assertRaises(COORDINATOR.HomeAssistantError):
+        with self.assertRaises(BASE.HomeAssistantError):
             await self.coordinator.async_turn_on()
         self.assertFalse(self.coordinator.last_update_success)
 
@@ -310,7 +322,7 @@ class CoordinatorTests(unittest.IsolatedAsyncioTestCase):
 
         conn.async_set_settings = set_settings
         self.coordinator._async_ensure_connected = lambda: _noop()
-        with self.assertRaises(COORDINATOR.HomeAssistantError):
+        with self.assertRaises(BASE.HomeAssistantError):
             await self.coordinator.async_update_settings(dormancy=1)
         self.assertIs(self.coordinator.data, previous)
         self.assertFalse(self.coordinator.last_update_success)
@@ -427,14 +439,14 @@ class CoordinatorTests(unittest.IsolatedAsyncioTestCase):
             conn.state = PROTOCOL.PumpState(
                 is_on=True, work_mode=PROTOCOL.WORK_MODE_CONSTANT, error_code=fault
             )
-            raise CLIENT.PumpCommandError(frame)
+            raise CLIENT.NetleaCommandError(frame)
 
         conn.async_set_work_mode = set_work_mode
         return conn
 
     async def test_alarm_refusal_keeps_session_and_publishes_fault(self) -> None:
         conn = self._refusing(PROTOCOL.CODE_ALARM, fault=8)
-        with self.assertRaises(COORDINATOR.HomeAssistantError) as ctx:
+        with self.assertRaises(BASE.HomeAssistantError) as ctx:
             await self.coordinator.async_set_work_mode(PROTOCOL.WORK_MODE_WAVE)
         self.assertEqual(ctx.exception.translation_key, "alarm")
         self.assertIs(self.coordinator._conn, conn)
@@ -442,14 +454,14 @@ class CoordinatorTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_invalid_refusal_keeps_session(self) -> None:
         conn = self._refusing(PROTOCOL.CODE_INVALID)
-        with self.assertRaises(COORDINATOR.HomeAssistantError) as ctx:
+        with self.assertRaises(BASE.HomeAssistantError) as ctx:
             await self.coordinator.async_set_work_mode(PROTOCOL.WORK_MODE_WAVE)
         self.assertEqual(ctx.exception.translation_key, "refused")
         self.assertIs(self.coordinator._conn, conn)
 
     async def test_token_failure_closes_session(self) -> None:
         conn = self._refusing(PROTOCOL.CODE_TOKEN_FAIL)
-        with self.assertRaises(COORDINATOR.HomeAssistantError):
+        with self.assertRaises(BASE.HomeAssistantError):
             await self.coordinator.async_set_work_mode(PROTOCOL.WORK_MODE_WAVE)
         self.assertIsNone(self.coordinator._conn)
         self.assertFalse(conn.is_connected)
@@ -459,10 +471,10 @@ class CoordinatorTests(unittest.IsolatedAsyncioTestCase):
         self._publish(conn)
 
         async def set_work_mode(work_mode, **levels):
-            raise CLIENT.PumpTimeout("no answer")
+            raise CLIENT.NetleaTimeout("no answer")
 
         conn.async_set_work_mode = set_work_mode
-        with self.assertRaises(COORDINATOR.HomeAssistantError) as ctx:
+        with self.assertRaises(BASE.HomeAssistantError) as ctx:
             await self.coordinator.async_set_work_mode(PROTOCOL.WORK_MODE_WAVE)
         self.assertEqual(ctx.exception.translation_key, "no_response")
         self.assertIsNone(self.coordinator._conn)
@@ -480,10 +492,10 @@ class CoordinatorTests(unittest.IsolatedAsyncioTestCase):
         )
 
         async def set_settings(settings):
-            raise CLIENT.PumpCommandError(frame)
+            raise CLIENT.NetleaCommandError(frame)
 
         conn.async_set_settings = set_settings
-        with self.assertRaises(COORDINATOR.HomeAssistantError) as ctx:
+        with self.assertRaises(BASE.HomeAssistantError) as ctx:
             await self.coordinator.async_update_settings(dormancy=1)
         self.assertEqual(ctx.exception.translation_key, "refused")
         self.assertIs(self.coordinator._conn, conn)

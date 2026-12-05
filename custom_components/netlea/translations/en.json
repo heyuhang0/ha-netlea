@@ -1,0 +1,206 @@
+{
+  "config": {
+    "flow_title": "{name}",
+    "step": {
+      "bluetooth_confirm": {
+        "title": "Add Netlea pump",
+        "description": "Set up {name}?\n\nModel: {model}\nAddress: {address}\nCapabilities: {capabilities}",
+        "data": {
+          "name": "Name"
+        }
+      },
+      "light_confirm": {
+        "title": "Add Netlea light",
+        "description": "Set up {name}?\n\nModel: {model}\nAddress: {address}\nCapabilities: {capabilities}\n\nHome Assistant will become the light's owner. The Netlea app can no longer control it until you delete and re-add it there, which takes it back from Home Assistant.",
+        "data": {
+          "name": "Name"
+        }
+      },
+      "user": {
+        "title": "Select a Netlea device",
+        "description": "Make sure the pump or light is powered on and in Bluetooth range.",
+        "data": {
+          "address": "Device"
+        }
+      },
+      "reconfigure": {
+        "title": "Re-identify Netlea device",
+        "description": "Select the device to re-read its model and capabilities.",
+        "data": {
+          "address": "Device"
+        }
+      },
+      "reauth_confirm": {
+        "title": "Take back the light",
+        "description": "{name} is now paired with the Netlea app (it was re-added there), so it refuses commands from Home Assistant.\n\nSubmit to make Home Assistant its owner again. The Netlea app will lose control of it."
+      }
+    },
+    "error": {
+      "cannot_connect": "Could not connect to the light. Check that it is powered, in Bluetooth range, and not connected to the Netlea app.",
+      "bind_refused": "The light refused to pair with Home Assistant."
+    },
+    "abort": {
+      "already_configured": "This device is already configured.",
+      "unsupported_model": "This Bluetooth device is not a supported Netlea model.",
+      "no_devices_found": "No supported Netlea device was found. Power it on and make sure a Bluetooth adapter or proxy is in range.",
+      "reconfigure_successful": "Device re-identified.",
+      "reauth_successful": "Home Assistant is the light's owner again."
+    }
+  },
+  "entity": {
+    "binary_sensor": {
+      "problem": {
+        "name": "Problem"
+      }
+    },
+    "light": {
+      "light": {
+        "state_attributes": {
+          "effect": {
+            "state": {
+              "stream": "Stream",
+              "paludarium": "Paludarium",
+              "south_america": "South America",
+              "algae": "Algae",
+              "pure_white": "Pure White",
+              "high_cri": "High CRI",
+              "sunset": "Sunset",
+              "moonlight": "Moonlight",
+              "red_flame": "Red Flame",
+              "lake_blue": "Lake Blue",
+              "purple": "Purple",
+              "blue": "Blue",
+              "ranchu": "Ranchu",
+              "native_fish": "Native Fish",
+              "sun_simulation": "Sun Simulation",
+              "morning_light": "Morning Light",
+              "subtle": "Subtle",
+              "fresh": "Fresh",
+              "red_plants": "Red Plants",
+              "green_plants": "Green Plants",
+              "vibrant": "Vibrant",
+              "natural": "Natural",
+              "buce": "Buce",
+              "arowana": "Arowana",
+              "african_cichlid": "African Cichlid",
+              "noon": "Noon",
+              "recommended": "Recommended",
+              "ice_candy": "Ice Candy",
+              "colour_retention": "Colour Retention",
+              "pure_white_at1": "Pure White (AT1)",
+              "pure_white_at5": "Pure White (AT5)",
+              "pure_white_at6": "Pure White (AT6)",
+              "pure_white_at7": "Pure White (AT7)",
+              "pure_white_rgb": "Pure White (RGB)"
+            }
+          }
+        }
+      }
+    },
+    "number": {
+      "flow_level": {
+        "name": "Flow level"
+      },
+      "wave_period_level": {
+        "name": "Wave period level"
+      }
+    },
+    "select": {
+      "mode": {
+        "name": "Mode",
+        "state": {
+          "flow": "Flow",
+          "wave": "Wave",
+          "feed": "Feed",
+          "pause": "Pause",
+          "purge": "Purge"
+        }
+      },
+      "wave_pattern": {
+        "name": "Wave pattern",
+        "state": {
+          "pulse": "Pulse",
+          "tide": "Tide",
+          "turbulence": "Turbulence"
+        }
+      },
+      "alarm_sensitivity": {
+        "name": "Alarm sensitivity",
+        "state": {
+          "off": "Off",
+          "level_1": "Level 1",
+          "level_2": "Level 2",
+          "level_3": "Level 3",
+          "level_4": "Level 4"
+        }
+      },
+      "pause_timeout": {
+        "name": "Pause timeout",
+        "state": {
+          "off": "Off",
+          "1h": "1 hour",
+          "2h": "2 hours",
+          "3h": "3 hours",
+          "4h": "4 hours",
+          "5h": "5 hours",
+          "6h": "6 hours",
+          "7h": "7 hours",
+          "8h": "8 hours",
+          "9h": "9 hours",
+          "10h": "10 hours"
+        }
+      },
+      "feed_duration": {
+        "name": "Feed duration"
+      }
+    },
+    "sensor": {
+      "feed_end_time": {
+        "name": "Feed end time"
+      },
+      "estimated_power": {
+        "name": "Estimated power"
+      },
+      "error_code": {
+        "name": "Error code"
+      }
+    },
+    "switch": {
+      "screen_sleep": {
+        "name": "Screen sleep"
+      },
+      "button_lock": {
+        "name": "Button lock"
+      },
+      "buzzer": {
+        "name": "Buzzer"
+      }
+    }
+  },
+  "exceptions": {
+    "cannot_connect": {
+      "message": "Could not connect to {name}. Check that it is powered and in Bluetooth range."
+    },
+    "no_response": {
+      "message": "{name} did not respond."
+    },
+    "disconnected": {
+      "message": "{name} disconnected. It will reconnect on the next action."
+    },
+    "alarm": {
+      "message": "{name} reports an alarm and refused the command. Check the Problem and Error code entities."
+    },
+    "refused": {
+      "message": "{name} refused the command."
+    },
+    "not_owner": {
+      "message": "{name} is paired with the Netlea app and refuses commands from Home Assistant. Take it back from the re-authentication prompt in Settings → Devices & services."
+    },
+    "no_custom_colour": {
+      "message": "This light has no custom colours; choose a scene (effect) instead."
+    },
+    "unknown_effect": {
+      "message": "Unknown scene: {effect}."
+    }
+  }
+}

@@ -11,21 +11,20 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .const import DOMAIN
-from .coordinator import NetleaPumpCoordinator
-from .entity import NetleaPumpEntity
+from .pump_coordinator import NetleaPumpCoordinator
+from .entity import NetleaEntity
 
 
 @dataclass(frozen=True)
 class SettingSwitchDescription:
     key: str
     field: str
-    icon: str
 
 
 SETTING_SWITCHES = (
-    SettingSwitchDescription("screen_sleep", "dormancy", "mdi:sleep"),
-    SettingSwitchDescription("button_lock", "key_light_enable", "mdi:lock-outline"),
-    SettingSwitchDescription("buzzer", "buzzing_enable", "mdi:volume-high"),
+    SettingSwitchDescription("screen_sleep", "dormancy"),
+    SettingSwitchDescription("button_lock", "key_light_enable"),
+    SettingSwitchDescription("buzzer", "buzzing_enable"),
 )
 
 
@@ -41,11 +40,11 @@ async def async_setup_entry(
     async_add_entities(entities)
 
 
-class NetleaPumpPowerSwitch(NetleaPumpEntity, SwitchEntity):
+class NetleaPumpPowerSwitch(NetleaEntity, SwitchEntity):
     """Pump on/off (`isSwitch`); the main entity uses the device name."""
 
     _attr_name = None
-    _attr_icon = "mdi:pump"
+    _attr_translation_key = "power"
 
     def __init__(self, coordinator: NetleaPumpCoordinator) -> None:
         super().__init__(coordinator, "power")
@@ -61,7 +60,7 @@ class NetleaPumpPowerSwitch(NetleaPumpEntity, SwitchEntity):
         await self.coordinator.async_turn_off()
 
 
-class NetleaPumpSettingSwitch(NetleaPumpEntity, SwitchEntity):
+class NetleaPumpSettingSwitch(NetleaEntity, SwitchEntity):
     """A 0/1 field in the cmd 34 settings block."""
 
     _attr_entity_category = EntityCategory.CONFIG
@@ -74,7 +73,6 @@ class NetleaPumpSettingSwitch(NetleaPumpEntity, SwitchEntity):
         super().__init__(coordinator, description.key)
         self._field = description.field
         self._attr_translation_key = description.key
-        self._attr_icon = description.icon
 
     @property
     def available(self) -> bool:

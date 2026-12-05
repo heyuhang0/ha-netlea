@@ -1,6 +1,6 @@
 {
-  "domain": "netlea_pump",
-  "name": "Netlea Pump",
+  "domain": "netlea",
+  "name": "Netlea",
   "bluetooth": [
     {
       "service_uuid": "0000faff-0000-1000-8000-00805f9b34fb"
@@ -19,12 +19,12 @@
   "dependencies": [
     "bluetooth_adapters"
   ],
-  "documentation": "https://github.com/heyuhang0/netlea-pump",
+  "documentation": "https://github.com/heyuhang0/ha-netlea",
   "integration_type": "device",
   "iot_class": "local_polling",
-  "issue_tracker": "https://github.com/heyuhang0/netlea-pump/issues",
+  "issue_tracker": "https://github.com/heyuhang0/ha-netlea/issues",
   "requirements": [
     "bleak-retry-connector>=3.6.0"
   ],
-  "version": "0.3.1"
+  "version": "0.4.0"
 }

@@ -1,4 +1,4 @@
-"""Netlea / Sky "protocol 0x5A" BLE codec for pumps.
+"""Netlea / Sky "protocol 0x5A" BLE codec for pumps and lights.
 
 Reverse-engineered from Netlea Smart 2.0.2. Pure stdlib, no I/O,
 unit-testable offline.
@@ -25,7 +25,19 @@ CMD_PAUSE_NOTICE = 0x31  # 49: pause notice (device -> app)
 # SG-2500-SP1w21), sent with deviceType 1 before control:
 CMD_TIME_SYNC = 0x04  # 4: set clock/timezone
 CMD_SET_TOKEN = 0x06  # 6: link token handshake
+CMD_TOKEN_REPLY = 0x07  # 7: token result (device -> app)
 DEVICE_TYPE_LAMP = 1
+
+# Light (deviceType 1) commands, from the app's LampDevice.js.
+CMD_LIGHT_CONTROL = 0x10  # 16: main light control
+CMD_LIGHT_STATE = 0x14  # 20: state report (device -> app)
+CMD_LIGHT_QUERY = 0x15  # 21: ask for a state report
+
+# Token types (cmd 6). Binding replaces the device's owner token; login
+# presents it. The light answers cmd 7 [type, status]; status 0 = accepted.
+TOKEN_BIND = 0
+TOKEN_LOGIN = 1
+TOKEN_STATUS_OK = 0
 
 CMD_TYPE_QUERY = 0x00
 CMD_TYPE_WRITE = 0x10
@@ -501,3 +513,84 @@ def encode_set_token(
         (token & 0xFFFFFFFF).to_bytes(4, "big") if token else b"\x00\x00"
     )
     return bytes([token_type & 0xFF]) + token_bytes + bytes([head & 0xFF])
+
+
+# ---------------------------------------------------------------------------
+# Lights
+# ---------------------------------------------------------------------------
+
+LIGHT_CHANNEL_COUNT = 5
+LIGHT_RESTORE_ACT_TIME = 1000  # what the app sends with manual control
+LIGHT_MODE_MANUAL = 1
+
+
+@dataclass(frozen=True)
+class TokenReply:
+    token_type: int
+    status: int
+
+    @property
+    def accepted(self) -> bool:
+        return self.status == TOKEN_STATUS_OK
+
+
+def parse_token_reply(payload: bytes) -> TokenReply:
+    if len(payload) < 2:
+        raise ValueError(f"token reply too short: {payload.hex(' ')}")
+    return TokenReply(token_type=payload[0], status=payload[1])
+
+
+@dataclass(frozen=True)
+class LightState:
+    """The main-light block of the `fun 20` report.
+
+    ``channels`` are the five channel bytes in the model's channel order
+    (``custom1_text``..``custom5_text``, e.g. R W G B F on SG-600). The app's
+    decoder labels them R, G, W, B, F, but on SG-600 they come back in the
+    same order they are written. While off, the light reports all zeros.
+    """
+
+    state_type: int
+    lamp_on: bool
+    lamp_mode: int
+    pattern: int
+    channels: tuple[int, ...]
+
+
+def parse_light_state(payload: bytes) -> LightState:
+    if len(payload) < 13:
+        raise ValueError(f"light state payload too short: {payload.hex(' ')}")
+    return LightState(
+        state_type=payload[0],
+        lamp_on=bool(payload[3]),
+        lamp_mode=payload[4],
+        pattern=payload[5],
+        channels=tuple(payload[6 : 6 + LIGHT_CHANNEL_COUNT]),
+    )
+
+
+def encode_light_control(
+    *,
+    lamp_on: bool,
+    channels: Iterable[int],
+    mode_id: int,
+    grade: int,
+    lamp_mode: int = LIGHT_MODE_MANUAL,
+    restore_act_time: int = LIGHT_RESTORE_ACT_TIME,
+) -> bytes:
+    """16-byte `cmd 16` body (the app's `tl()`).
+
+    lampState, lampMode, 2 reserved, 5 channel bytes, restoreActTime u16 LE,
+    modeId, grade u16 LE, 2 reserved.
+    """
+    values = list(channels)
+    if len(values) != LIGHT_CHANNEL_COUNT:
+        raise ValueError(f"expected {LIGHT_CHANNEL_COUNT} channels, got {values}")
+    return (
+        bytes([int(bool(lamp_on)), lamp_mode & 0xFF, 0, 0])
+        + bytes(v & 0xFF for v in values)
+        + (restore_act_time & 0xFFFF).to_bytes(2, "little")
+        + bytes([mode_id & 0xFF])
+        + (grade & 0xFFFF).to_bytes(2, "little")
+        + b"\x00\x00"
+    )
