@@ -83,6 +83,12 @@ class LightConnection(NetleaConnection):
         finally:
             for cmd, future in futures.items():
                 self._drop_pending(cmd, future)
+                # A disconnect fails every waiting future; mark the ones we
+                # don't return as handled (no "exception never retrieved").
+                if future.done() and not future.cancelled():
+                    future.exception()
+                elif not future.done():
+                    future.cancel()
         if not done:
             raise NetleaTimeout(f"no response to {frame.hex(' ')}")
         return next(iter(done)).result()

@@ -232,6 +232,32 @@ class LightCapabilityTests(unittest.TestCase):
         self.assertEqual(caps.fan_pwm_of((17, 5, 5, 3, 100)), 100)
 
 
+class LightClientTests(unittest.IsolatedAsyncioTestCase):
+    async def test_disconnect_while_waiting_leaves_no_unhandled_future(self) -> None:
+        import asyncio
+        import gc
+
+        client_module = sys.modules[f"{BASE.__name__.rsplit('.', 1)[0]}.light_client"]
+        conn = client_module.LightConnection("fake", "light")
+        unhandled: list[dict] = []
+        asyncio.get_running_loop().set_exception_handler(lambda _loop, ctx: unhandled.append(ctx))
+
+        class FakeClient:
+            is_connected = True
+
+            async def write_gatt_char(self, *_args, **_kwargs):
+                conn._fail_pending("disconnected")  # the link drops mid-command
+
+        conn._client = FakeClient()
+        with self.assertRaises(CONNECTION.NetleaNotConnected):
+            await conn.async_control(
+                lamp_on=True, channels=(1, 1, 1, 1, 100), mode_id=0, grade=1
+            )
+        gc.collect()
+        await asyncio.sleep(0)
+        self.assertEqual(unhandled, [])
+
+
 class LightStateTests(unittest.TestCase):
     def test_control_status(self) -> None:
         def control(lamp_mode, pattern):
