@@ -109,7 +109,10 @@ class LightConnection(NetleaConnection):
 
         Time sync, then token type 0 with the new token. The app also sends
         cmd 5 ("lamp init") first; the light accepts the binding without it,
-        and the app sends cmd 5 when deleting a device too, so it is skipped.
+        and the app sends cmd 5 when deleting a device too: tested on
+        SG-600, it resets the light's output and stored settings, so it is
+        skipped. The light refuses a new owner some time after power-on; a
+        power cycle lets it accept one again.
         """
         await self._time_sync()
         reply = await self._token(token, p.TOKEN_BIND, 0)

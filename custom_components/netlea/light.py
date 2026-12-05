@@ -97,6 +97,12 @@ class NetleaLight(NetleaEntity, LightEntity, RestoreEntity):
         custom = caps.as_custom(setting)
         return caps.rgbw(custom) if custom is not None else None
 
+    @property
+    def extra_state_attributes(self) -> dict[str, Any] | None:
+        """The raw channel bytes the light reports, e.g. R, W, G, B, F."""
+        channels = self.coordinator.channels
+        return {"channels": channels} if channels is not None else None
+
     # -- commands -------------------------------------------------------------
 
     async def async_turn_on(self, **kwargs: Any) -> None:
@@ -112,7 +118,7 @@ class NetleaLight(NetleaEntity, LightEntity, RestoreEntity):
 
 def _encode(setting: LightSetting | None) -> dict[str, Any]:
     if isinstance(setting, SceneSetting):
-        return {"scene": [setting.mode_id, setting.level]}
+        return {"scene": [setting.mode_id, setting.position]}
     if isinstance(setting, CustomSetting):
         return {"custom": list(setting.sliders)}
     return {}
@@ -122,9 +128,9 @@ def _decode(coordinator: NetleaLightCoordinator, data: dict[str, Any]) -> LightS
     caps = coordinator.capabilities
     try:
         if "scene" in data:
-            mode_id, level = (int(v) for v in data["scene"])
+            mode_id, position = int(data["scene"][0]), float(data["scene"][1])
             scene = caps.scene(mode_id)
-            return SceneSetting(mode_id, scene.row(level).level) if scene else None
+            return SceneSetting(mode_id, scene.clamp(position)) if scene else None
         if "custom" in data and caps.supports_custom:
             sliders = tuple(int(v) for v in data["custom"])
             if len(sliders) == len(caps.colours) and any(sliders):

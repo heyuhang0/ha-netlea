@@ -11,7 +11,7 @@
       },
       "light_confirm": {
         "title": "添加灯具",
-        "description": "是否添加 {name}？\n\n型号：{model}\n地址：{address}\n功能：{capabilities}\n\nHome Assistant 将成为该灯具的所有者。Netlea App 将无法再控制它，除非在 App 中删除并重新添加（这会让 Home Assistant 失去控制）。",
+        "description": "是否添加 {name}？\n\n型号：{model}\n地址：{address}\n功能：{capabilities}\n\nHome Assistant 将成为该灯具的所有者。Netlea App 将无法再控制它，除非在 App 中删除并重新添加（这会让 Home Assistant 失去控制）。\n\n如果灯具拒绝，请断电再通电，然后重新提交。",
         "data": {
           "name": "名称"
         }
@@ -32,12 +32,12 @@
       },
       "reauth_confirm": {
         "title": "重新接管灯具",
-        "description": "{name} 已在 Netlea App 中重新添加，因此拒绝 Home Assistant 的控制。\n\n提交后 Home Assistant 将重新成为其所有者，Netlea App 将失去控制。"
+        "description": "{name} 已在 Netlea App 中重新添加，因此拒绝 Home Assistant 的控制。\n\n提交后 Home Assistant 将重新成为其所有者，Netlea App 将失去控制。如果灯具拒绝，请断电再通电，然后重新提交。"
       }
     },
     "error": {
       "cannot_connect": "无法连接灯具。请确认灯具已通电、在蓝牙范围内，且未连接 Netlea App。",
-      "bind_refused": "灯具拒绝与 Home Assistant 配对。"
+      "bind_refused": "灯具拒绝了 Home Assistant 作为所有者。请断电再通电，然后重新提交。"
     },
     "abort": {
       "already_configured": "该设备已配置。",
@@ -163,6 +163,17 @@
       },
       "error_code": {
         "name": "错误代码"
+      },
+      "fan_level": {
+        "name": "风扇档位"
+      },
+      "control": {
+        "name": "控制方式",
+        "state": {
+          "manual": "手动",
+          "schedule": "灯具行程",
+          "temporary": "临时开关"
+        }
       }
     },
     "switch": {

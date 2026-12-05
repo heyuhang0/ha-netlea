@@ -25,7 +25,13 @@ async def async_setup_entry(
 ) -> None:
     coordinator = hass.data[DOMAIN][entry.entry_id]
     if isinstance(coordinator, NetleaLightCoordinator):
-        async_add_entities([NetleaLightEstimatedPowerSensor(coordinator)])
+        light: list[SensorEntity] = [
+            NetleaLightEstimatedPowerSensor(coordinator),
+            NetleaLightControlSensor(coordinator),
+        ]
+        if coordinator.capabilities.has_fan:
+            light.append(NetleaLightFanLevelSensor(coordinator))
+        async_add_entities(light)
         return
     entities: list[SensorEntity] = [
         NetleaPumpFeedEndTimeSensor(coordinator),
@@ -113,3 +119,38 @@ class NetleaLightEstimatedPowerSensor(NetleaEntity, SensorEntity):
     @property
     def native_value(self) -> float | None:
         return self.coordinator.estimated_power
+
+
+class NetleaLightFanLevelSensor(NetleaEntity, SensorEntity):
+    """The fan level (0-10) the light reports; set automatically, read-only."""
+
+    _attr_translation_key = "fan_level"
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _attr_state_class = SensorStateClass.MEASUREMENT
+
+    coordinator: NetleaLightCoordinator
+
+    def __init__(self, coordinator: NetleaLightCoordinator) -> None:
+        super().__init__(coordinator, "fan_level")
+
+    @property
+    def native_value(self) -> int | None:
+        return self.coordinator.fan_level
+
+
+class NetleaLightControlSensor(NetleaEntity, SensorEntity):
+    """Who drives the light: manual, its own schedule, or a temporary override."""
+
+    _attr_translation_key = "control"
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _attr_device_class = SensorDeviceClass.ENUM
+    _attr_options = ["manual", "schedule", "temporary"]
+
+    coordinator: NetleaLightCoordinator
+
+    def __init__(self, coordinator: NetleaLightCoordinator) -> None:
+        super().__init__(coordinator, "control")
+
+    @property
+    def native_value(self) -> str | None:
+        return self.coordinator.control

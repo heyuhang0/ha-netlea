@@ -81,6 +81,7 @@ class NetleaConnection:
         self._pending: dict[int, asyncio.Future[p.Frame]] = {}
         self._write_lock = asyncio.Lock()
         self._listeners: list[Callable[[Any, str], None]] = []
+        self.firmware_version: str | None = None
 
     @property
     def is_connected(self) -> bool:
@@ -173,6 +174,9 @@ class NetleaConnection:
 
     def _on_ota_notify(self, _characteristic: Any, data: bytearray) -> None:
         _LOGGER.debug("ota notify %s", bytes(data).hex(" "))
+        version = p.parse_ota_version(bytes(data))
+        if version is not None:
+            self.firmware_version = version
 
     def _handle_frame(self, frame: p.Frame) -> None:
         _LOGGER.debug("rx %s", frame.raw.hex(" "))

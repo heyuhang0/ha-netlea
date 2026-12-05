@@ -96,6 +96,8 @@ class NetleaCoordinator(DataUpdateCoordinator[DataT], Generic[ConnT, DataT, Stat
             update_interval=timedelta(seconds=DEFAULT_POLL_INTERVAL),
         )
         self._entry = entry
+        # From the OTA version query on connect; shown as the device firmware.
+        self.firmware_version: str | None = None
         self._conn: ConnT | None = None
         self._lock = asyncio.Lock()
 
@@ -167,6 +169,7 @@ class NetleaCoordinator(DataUpdateCoordinator[DataT], Generic[ConnT, DataT, Stat
         try:
             await conn.async_connect(disconnected_callback=self._handle_disconnect)
             await self._async_open(conn)
+            self.firmware_version = conn.firmware_version or self.firmware_version
         except NetleaTokenRejected as err:
             await conn.async_disconnect()
             raise ConfigEntryAuthFailed(

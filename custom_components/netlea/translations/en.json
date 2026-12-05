@@ -11,7 +11,7 @@
       },
       "light_confirm": {
         "title": "Add Netlea light",
-        "description": "Set up {name}?\n\nModel: {model}\nAddress: {address}\nCapabilities: {capabilities}\n\nHome Assistant will become the light's owner. The Netlea app can no longer control it until you delete and re-add it there, which takes it back from Home Assistant.",
+        "description": "Set up {name}?\n\nModel: {model}\nAddress: {address}\nCapabilities: {capabilities}\n\nHome Assistant will become the light's owner. The Netlea app can no longer control it until you delete and re-add it there, which takes it back from Home Assistant.\n\nIf the light refuses, unplug it, plug it back in, and submit again.",
         "data": {
           "name": "Name"
         }
@@ -32,12 +32,12 @@
       },
       "reauth_confirm": {
         "title": "Take back the light",
-        "description": "{name} is now paired with the Netlea app (it was re-added there), so it refuses commands from Home Assistant.\n\nSubmit to make Home Assistant its owner again. The Netlea app will lose control of it."
+        "description": "{name} is now paired with the Netlea app (it was re-added there), so it refuses commands from Home Assistant.\n\nSubmit to make Home Assistant its owner again; the Netlea app will lose control of it. If the light refuses, unplug it, plug it back in, and submit again."
       }
     },
     "error": {
       "cannot_connect": "Could not connect to the light. Check that it is powered, in Bluetooth range, and not connected to the Netlea app.",
-      "bind_refused": "The light refused to pair with Home Assistant."
+      "bind_refused": "The light refused Home Assistant as its owner. Unplug it, plug it back in, and submit again."
     },
     "abort": {
       "already_configured": "This device is already configured.",
@@ -163,6 +163,17 @@
       },
       "error_code": {
         "name": "Error code"
+      },
+      "fan_level": {
+        "name": "Fan level"
+      },
+      "control": {
+        "name": "Control",
+        "state": {
+          "manual": "Manual",
+          "schedule": "Light's schedule",
+          "temporary": "Temporary override"
+        }
       }
     },
     "switch": {

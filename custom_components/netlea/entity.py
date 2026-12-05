@@ -24,4 +24,5 @@ class NetleaEntity(CoordinatorEntity[NetleaCoordinator]):
             manufacturer=MANUFACTURER,
             model=coordinator.model.short_name,
             model_id=coordinator.model.name,
+            sw_version=coordinator.firmware_version,
         )

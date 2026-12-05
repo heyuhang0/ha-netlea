@@ -50,6 +50,7 @@ class NetleaLightCoordinator(NetleaCoordinator[LightConnection, LightData, p.Lig
         return LightConnection(ble_device, self.device_name)
 
     async def _async_open(self, conn: LightConnection) -> None:
+        await conn.async_ota_query()
         await conn.async_login(self.token)
         await conn.async_query_state()
 
@@ -81,6 +82,24 @@ class NetleaLightCoordinator(NetleaCoordinator[LightConnection, LightData, p.Lig
     @property
     def setting(self) -> LightSetting | None:
         return self.data.setting if self.data is not None else None
+
+    @property
+    def channels(self) -> dict[str, int] | None:
+        """The raw channel bytes the light reports (zeros while off)."""
+        if self.data is None:
+            return None
+        return self.capabilities.channel_values(self.data.state.channels)
+
+    @property
+    def fan_level(self) -> int | None:
+        if self.data is None:
+            return None
+        pwm = self.capabilities.fan_pwm_of(self.data.state.channels)
+        return self.capabilities.fan_level_for_pwm(pwm) if pwm is not None else None
+
+    @property
+    def control(self) -> str | None:
+        return self.data.state.control if self.data is not None else None
 
     @property
     def estimated_power(self) -> float | None:
@@ -129,16 +148,18 @@ class NetleaLightCoordinator(NetleaCoordinator[LightConnection, LightData, p.Lig
                     translation_placeholders={"effect": effect},
                 )
             if brightness is not None:
-                level = scene.level_for_brightness(brightness)
+                position = scene.position_for_brightness(brightness)
             elif isinstance(base, SceneSetting):
-                level = scene.row(base.level).level
+                # Keep the brightness; scenes have 5, 10 or 20 levels.
+                current = caps.scene(base.mode_id) or caps.scenes[0]
+                position = scene.clamp(base.position / current.top * scene.top)
             else:
-                level = scene.row(caps.default_level).level
-            return SceneSetting(scene.mode_id, level)
+                position = scene.position_of_level(caps.default_level)
+            return SceneSetting(scene.mode_id, position)
         if brightness is not None:
             if isinstance(base, SceneSetting):
                 scene = caps.scene(base.mode_id) or caps.scenes[0]
-                return SceneSetting(scene.mode_id, scene.level_for_brightness(brightness))
+                return SceneSetting(scene.mode_id, scene.position_for_brightness(brightness))
             return caps.custom_from_rgbw(caps.rgbw(base), brightness)
         return base
 

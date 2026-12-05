@@ -10,6 +10,7 @@ import json
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
+import math
 from typing import Any, Mapping
 
 from . import protocol as p
@@ -341,6 +342,20 @@ def _scene_key(name: str | None, group: str | None, duplicate: bool, mode_id: in
     return key
 
 
+# Scene brightness goes below the app's first level, down to (almost) off.
+MIN_POSITION = 0.01
+
+
+@dataclass(frozen=True)
+class ScenePoint:
+    """A scene's output at one position (a row, or between rows)."""
+
+    colours: tuple[int, ...]
+    power: float
+    fan_level: int
+    level: int  # the app's table level sent as `grade` (the brighter row)
+
+
 @dataclass(frozen=True)
 class SceneLevel:
     """One row of a scene table."""
@@ -369,18 +384,89 @@ class Scene:
                 return row
         return self.levels[-1]
 
-    def brightness(self, level: int) -> int:
-        """Home Assistant brightness (1-255) for a level of this scene."""
-        index = next(
-            (i for i, row in enumerate(self.levels) if row.level >= level),
-            len(self.levels) - 1,
-        )
-        return max(1, round((index + 1) * 255 / len(self.levels)))
+    @property
+    def top(self) -> float:
+        """The highest position (one per table row)."""
+        return float(len(self.levels))
 
-    def level_for_brightness(self, brightness: int) -> int:
-        # Inverse of brightness(): the nearest level step, at least the first.
-        index = round(max(1, min(255, brightness)) * len(self.levels) / 255) - 1
-        return self.levels[max(0, min(index, len(self.levels) - 1))].level
+    def position_of_level(self, level: int) -> float:
+        """The position of the app's table level ``level``."""
+        return float(self.levels.index(self.row(level)) + 1)
+
+    def clamp(self, position: float) -> float:
+        return max(MIN_POSITION, min(float(position), self.top))
+
+    def point(self, position: float) -> ScenePoint:
+        """The output at ``position``: row ``k`` sits at ``k`` (1-based).
+
+        Between two rows (and between off and the first row) the colour
+        values and power are interpolated, so brightness is not limited to
+        the app's steps. The fan takes the brighter row's level, so cooling is
+        never below what the app would use.
+        """
+        position = self.clamp(position)
+        index = math.floor(position)
+        fraction = position - index
+        if index >= len(self.levels):
+            index, fraction = len(self.levels), 0.0
+        upper = self.levels[index] if fraction > 0 else self.levels[index - 1] if index else self.levels[0]
+        if fraction == 0 and index >= 1:
+            row = self.levels[index - 1]
+            return ScenePoint(row.colours, row.power, row.fan_level, row.level)
+        lower_colours = self.levels[index - 1].colours if index else (0,) * len(upper.colours)
+        lower_power = self.levels[index - 1].power if index else 0.0
+        colours = tuple(
+            round(lo + (hi - lo) * fraction)
+            for lo, hi in zip(lower_colours, upper.colours, strict=True)
+        )
+        if not any(colours):
+            # Keep the dimmest point visibly on: its strongest channel at 1.
+            strongest = max(range(len(colours)), key=lambda i: upper.colours[i])
+            colours = tuple(1 if i == strongest else 0 for i in range(len(colours)))
+        power = lower_power + (upper.power - lower_power) * fraction
+        return ScenePoint(colours, round(power, 1), upper.fan_level, upper.level)
+
+    def brightness(self, position: float) -> int:
+        """Home Assistant brightness (1-255) for a position of this scene."""
+        return max(1, min(255, round(self.clamp(position) / self.top * 255)))
+
+    def position_for_brightness(self, brightness: int) -> float:
+        """Inverse of brightness()."""
+        return self.clamp(max(1, min(255, brightness)) / 255 * self.top)
+
+    def locate(self, colours: tuple[int, ...]) -> float | None:
+        """The position whose output is exactly ``colours``, if any.
+
+        Rows first, then the interpolated stretches: each channel bounds the
+        fraction, and the result is checked by recomputing the output.
+        """
+        for i, row in enumerate(self.levels):
+            if row.colours == colours:
+                return float(i + 1)
+        lowers = [(0,) * len(colours)] + [row.colours for row in self.levels[:-1]]
+        for index, (lower, upper) in enumerate(zip(lowers, self.levels)):
+            # Each channel rounds lo + (hi - lo) * t to the reported value, so
+            # it bounds t to an interval; the intervals must overlap.
+            low_t, high_t = 0.0, 1.0
+            for value, lo, hi in zip(colours, lower, upper.colours, strict=True):
+                delta = hi - lo
+                if delta == 0:
+                    if value != lo:
+                        break
+                    continue
+                a_t = (value - 0.5 - lo) / delta
+                b_t = (value + 0.5 - lo) / delta
+                low_t = max(low_t, min(a_t, b_t))
+                high_t = min(high_t, max(a_t, b_t))
+                if low_t > high_t:
+                    break
+            else:
+                fraction = (low_t + high_t) / 2
+                if 0 < fraction < 1:
+                    position = round(index + fraction, 3)
+                    if self.point(position).colours == colours:
+                        return position
+        return None
 
 
 @dataclass(frozen=True)
@@ -411,8 +497,11 @@ class CustomChannel:
 
 @dataclass(frozen=True)
 class SceneSetting:
+    """A scene at a position: ``k`` is the app's ``k``-th level; fractions
+    lie between levels (and below the first one)."""
+
     mode_id: int
-    level: int
+    position: float
 
 
 @dataclass(frozen=True)
@@ -548,7 +637,7 @@ class LightCapabilities:
     @property
     def default_setting(self) -> SceneSetting:
         scene = self.scenes[0]
-        return SceneSetting(scene.mode_id, scene.row(self.default_level).level)
+        return SceneSetting(scene.mode_id, scene.position_of_level(self.default_level))
 
     # -- fan ------------------------------------------------------------
 
@@ -558,6 +647,20 @@ class LightCapabilities:
     def fan_pwm(self, level: int) -> int:
         row = self._fan_row(level)
         return row[1] if row is not None else 0
+
+    def fan_level_for_pwm(self, pwm: int) -> int | None:
+        """The fan level a reported PWM belongs to (highest level not above it)."""
+        if not self.fans:
+            return None
+        if pwm <= 0:
+            return 0
+        below = [row for row in self.fans if row[1] <= pwm]
+        return max(below, key=lambda row: row[1])[0] if below else 0
+
+    def fan_pwm_of(self, channels: tuple[int, ...]) -> int | None:
+        if FAN_CHANNEL not in self.channels or len(channels) != len(self.channels):
+            return None
+        return channels[self.channels.index(FAN_CHANNEL)]
 
     def min_fan_level(self, power: float) -> int:
         """The app's custom-colour fan floor.
@@ -584,13 +687,13 @@ class LightCapabilities:
 
     def _scene_output(self, setting: SceneSetting) -> LightOutput:
         scene = self.scene(setting.mode_id) or self.scenes[0]
-        row = scene.row(setting.level)
-        fan_level = row.fan_level if self.has_fan else 0
+        point = scene.point(setting.position)
+        fan_level = point.fan_level if self.has_fan else 0
         return LightOutput(
-            channels=self._channels(row.colours, self.fan_pwm(fan_level)),
+            channels=self._channels(point.colours, self.fan_pwm(fan_level)),
             mode_id=scene.mode_id,
-            grade=row.level,
-            power=row.power,
+            grade=point.level,
+            power=point.power,
             fan_level=fan_level,
         )
 
@@ -676,25 +779,32 @@ class LightCapabilities:
         """The setting a reported channel set comes from.
 
         The report has no scene or level, so match the colour values against
-        the scene tables (the fan is ignored: the app lets you change it in a
-        scene). ``prefer`` resolves rows that several scenes/levels share.
-        Anything else is a custom colour. All zeros (off) gives None.
+        the scene tables, rows and the stretches between them (the fan is
+        ignored: the app lets you change it in a scene). ``prefer`` (what we
+        last sent) wins whenever it produces these values. Anything else is a
+        custom colour. All zeros (off) gives None.
         """
         if len(channels) != len(self.channels) or not any(channels):
             return None
-        colours = tuple(
-            value
-            for name, value in zip(self.channels, channels, strict=True)
-            if name != FAN_CHANNEL
-        )
-        matches = [
-            SceneSetting(scene.mode_id, row.level)
+        colours = self._colours_of(channels)
+        if prefer is not None and self._colours_of(self.output(prefer).channels) == colours:
+            return prefer
+        rows = [
+            SceneSetting(scene.mode_id, float(i + 1))
             for scene in self.scenes
-            for row in scene.levels
+            for i, row in enumerate(scene.levels)
             if row.colours == colours
         ]
-        if matches:
-            return prefer if prefer in matches else matches[0]
+        if rows:
+            return rows[0]
+        order = list(self.scenes)
+        if isinstance(prefer, SceneSetting) and (preferred := self.scene(prefer.mode_id)):
+            order.remove(preferred)
+            order.insert(0, preferred)
+        for scene in order:
+            position = scene.locate(colours)
+            if position is not None:
+                return SceneSetting(scene.mode_id, position)
         if self.custom is None:
             return None
         return CustomSetting(
@@ -704,12 +814,23 @@ class LightCapabilities:
             )
         )
 
+    def _colours_of(self, channels: tuple[int, ...]) -> tuple[int, ...]:
+        return tuple(
+            value
+            for name, value in zip(self.channels, channels, strict=True)
+            if name != FAN_CHANNEL
+        )
+
+    def channel_values(self, channels: tuple[int, ...]) -> dict[str, int]:
+        """Raw channel bytes by name (e.g. R, W, G, B, F)."""
+        return dict(zip(self.channels, channels, strict=False))
+
     # -- Home Assistant colour model -------------------------------------
 
     def brightness(self, setting: LightSetting) -> int:
         if isinstance(setting, SceneSetting):
             scene = self.scene(setting.mode_id) or self.scenes[0]
-            return scene.brightness(setting.level)
+            return scene.brightness(setting.position)
         fractions = self._fractions(setting)
         return max(1, round(max(fractions, default=0) * 255))
 

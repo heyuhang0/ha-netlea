@@ -158,12 +158,80 @@ class LightCapabilityTests(unittest.TestCase):
 
     def test_brightness_round_trips(self) -> None:
         for scene in self.caps.scenes:
+            for brightness in range(1, 256):
+                position = scene.position_for_brightness(brightness)
+                self.assertEqual(scene.brightness(position), brightness, scene.key)
             for row in scene.levels:
-                level = scene.level_for_brightness(scene.brightness(row.level))
-                self.assertEqual(scene.row(level), row, (scene.key, row.level))
+                position = scene.position_of_level(row.level)
+                self.assertEqual(scene.point(position).colours, row.colours)
         custom = CATALOG.CustomSetting((20, 10, 20, 30))
         back = self.caps.custom_from_rgbw(self.caps.rgbw(custom), self.caps.brightness(custom))
         self.assertEqual(back, custom)
+
+    def test_scene_interpolates_between_levels(self) -> None:
+        stream = self.caps.scene_by_key("stream")
+        l9, l10 = stream.levels[8], stream.levels[9]
+        mid = self.caps.output(CATALOG.SceneSetting(stream.mode_id, 9.5))
+        colours = mid.channels[:4]  # R W G B (fan last)
+        for value, low, high in zip(colours, l9.colours, l10.colours):
+            self.assertTrue(min(low, high) <= value <= max(low, high))
+        self.assertEqual(mid.power, round((l9.power + l10.power) / 2, 1))
+        self.assertEqual(mid.fan_level, l10.fan_level)  # the brighter row's fan
+        self.assertEqual(mid.grade, l10.level)
+
+    def test_scene_dims_below_first_level(self) -> None:
+        stream = self.caps.scene_by_key("stream")
+        first = stream.levels[0].colours
+        previous = None
+        for position in (0.01, 0.2, 0.5, 0.8, 1.0):
+            colours = self.caps.output(CATALOG.SceneSetting(stream.mode_id, position)).channels[:4]
+            self.assertTrue(any(colours), position)
+            self.assertTrue(all(v <= f for v, f in zip(colours, first)), position)
+            if previous is not None:
+                self.assertGreaterEqual(sum(colours), sum(previous))
+            previous = colours
+        self.assertEqual(stream.brightness(0.01), 1)
+
+    def test_identify_interpolated_positions(self) -> None:
+        for scene in self.caps.scenes:
+            steps = int(scene.top * 10)
+            for step in range(1, steps + 1):
+                setting = CATALOG.SceneSetting(scene.mode_id, step / 10)
+                channels = self.caps.output(setting).channels
+                # Without a hint: some scene position with the same output.
+                found = self.caps.identify(channels)
+                self.assertIsInstance(found, CATALOG.SceneSetting, (scene.key, step))
+                self.assertEqual(
+                    self.caps.output(found).channels[:4], channels[:4], (scene.key, step)
+                )
+                # With the last sent setting as a hint: exactly that.
+                self.assertEqual(self.caps.identify(channels, prefer=setting), setting)
+
+    def test_fan_level_from_pwm(self) -> None:
+        caps = self.caps
+        self.assertEqual(caps.fan_level_for_pwm(0), 0)
+        self.assertEqual(caps.fan_level_for_pwm(100), 1)
+        self.assertEqual(caps.fan_level_for_pwm(130), 4)
+        self.assertEqual(caps.fan_level_for_pwm(230), 10)
+        self.assertEqual(caps.fan_pwm_of((17, 5, 5, 3, 100)), 100)
+
+
+class LightStateTests(unittest.TestCase):
+    def test_control_status(self) -> None:
+        def control(lamp_mode, pattern):
+            return PROTOCOL.LightState(1, True, lamp_mode, pattern, (0,) * 5).control
+
+        self.assertEqual(control(1, 2), "manual")
+        self.assertEqual(control(0, 1), "manual")
+        self.assertEqual(control(0, 5), "manual")
+        self.assertEqual(control(0, 2), "schedule")
+        self.assertEqual(control(0, 3), "temporary")
+        self.assertEqual(control(0, 6), "temporary")
+
+    def test_ota_version(self) -> None:
+        self.assertEqual(PROTOCOL.parse_ota_version(bytes.fromhex("aa810301")), "0103")
+        self.assertIsNone(PROTOCOL.parse_ota_version(bytes.fromhex("aa82")))
+        self.assertIsNone(PROTOCOL.parse_ota_version(b""))
 
 
 def _entry() -> SimpleNamespace:
@@ -236,16 +304,29 @@ class LightCoordinatorTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_snapshot_identifies_scene(self) -> None:
         self._attach(_state((17, 5, 5, 3, 100)))
-        self.assertEqual(self.coordinator.setting, CATALOG.SceneSetting(2, 1))
-        self.assertEqual(self.coordinator.last_on, CATALOG.SceneSetting(2, 1))
+        self.assertEqual(self.coordinator.setting, CATALOG.SceneSetting(2, 1.0))
+        self.assertEqual(self.coordinator.last_on, CATALOG.SceneSetting(2, 1.0))
         self.assertEqual(self.coordinator.estimated_power, 3.0)
+        self.assertEqual(self.coordinator.fan_level, 1)
+        self.assertEqual(self.coordinator.control, "manual")
+        self.assertEqual(
+            self.coordinator.channels, {"R": 17, "W": 5, "G": 5, "B": 3, "F": 100}
+        )
 
     async def test_brightness_keeps_scene(self) -> None:
         conn = self._attach(_state((17, 5, 5, 3, 100)))
         await self.coordinator.async_turn_on(brightness=255)
         self.assertEqual(conn.writes[-1]["mode_id"], 2)
         self.assertEqual(conn.writes[-1]["grade"], 20)
-        self.assertEqual(self.coordinator.setting, CATALOG.SceneSetting(2, 20))
+        self.assertEqual(self.coordinator.setting, CATALOG.SceneSetting(2, 20.0))
+
+    async def test_brightness_between_levels(self) -> None:
+        conn = self._attach(_state((17, 5, 5, 3, 100)))
+        await self.coordinator.async_turn_on(brightness=128)  # ~level 10.04
+        write = conn.writes[-1]
+        self.assertEqual(write["mode_id"], 2)
+        self.assertEqual(self.coordinator.setting.mode_id, 2)
+        self.assertAlmostEqual(self.coordinator.setting.position, 128 / 255 * 20)
 
     async def test_effect_keeps_level(self) -> None:
         conn = self._attach(_state((17, 5, 5, 3, 100)))

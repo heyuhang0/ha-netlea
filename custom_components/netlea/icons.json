@@ -40,6 +40,16 @@
       },
       "error_code": {
         "default": "mdi:alert-circle-outline"
+      },
+      "fan_level": {
+        "default": "mdi:fan"
+      },
+      "control": {
+        "default": "mdi:hand-back-right",
+        "state": {
+          "schedule": "mdi:calendar-clock",
+          "temporary": "mdi:timer-outline"
+        }
       }
     },
     "switch": {

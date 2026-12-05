@@ -515,6 +515,17 @@ def encode_set_token(
     return bytes([token_type & 0xFF]) + token_bytes + bytes([head & 0xFF])
 
 
+def parse_ota_version(data: bytes) -> str | None:
+    """Firmware version from the reply to the OTA query (AA01 on FFFD).
+
+    Like the app's SkyOta: a reply ``AA 81 <bytes>`` carries the version as
+    the hex of ``<bytes>`` in reverse order (e.g. ``AA 81 03 01`` -> "0103").
+    """
+    if len(data) < 3 or data[0] != 0xAA or data[1] != 0x81:
+        return None
+    return "".join(f"{b:02x}" for b in reversed(data[2:]))
+
+
 # ---------------------------------------------------------------------------
 # Lights
 # ---------------------------------------------------------------------------
@@ -555,6 +566,20 @@ class LightState:
     lamp_mode: int
     pattern: int
     channels: tuple[int, ...]
+
+    @property
+    def control(self) -> str:
+        """Who drives the light, as the app reads it (su() in devicesUtils).
+
+        manual: set by hand (lampMode 1, or pattern 1/5); schedule: the
+        light's own schedule runs (pattern 2); temporary: a temporary on/off
+        override of the schedule.
+        """
+        if self.lamp_mode == LIGHT_MODE_MANUAL or self.pattern in (1, 5):
+            return "manual"
+        if self.pattern == 2:
+            return "schedule"
+        return "temporary"
 
 
 def parse_light_state(payload: bytes) -> LightState:

@@ -74,6 +74,10 @@ you add a light, Home Assistant pairs with it the same way the app's
   (Settings → Devices & services). Confirming makes Home Assistant the owner
   again.
 
+If the light refuses ("The light refused Home Assistant as its owner"),
+unplug it, plug it back in, and submit again. Lights accept a new owner after
+a power cycle, but may refuse later on.
+
 Pumps are not paired this way; Home Assistant simply connects to them.
 
 ## Pumps
@@ -102,16 +106,21 @@ Feed and Pause stop the pump. Purge is exposed only for models that have it
 
 | Entity | Type | Notes |
 |---|---|---|
-| Light | light | Main entity, named after the device (`light.<device>`) |
+| Light | light | Main entity, named after the device (`light.<device>`). Attribute `channels`: the raw channel values the light reports (e.g. R, W, G, B and fan PWM) |
 | Estimated power | sensor | From the app's tables; 0 W when off |
+| Fan level | diagnostic sensor | 0–10, as the light reports it (models with a fan) |
+| Control | diagnostic sensor | Manual, Light's schedule (a schedule stored on the light is running) or Temporary override |
 
 How the light entity maps to the app:
 
 - **Effects are the app's scenes** (Stream, Paludarium, South America, Algae,
   Pure White, High CRI, Sunset, Moonlight, …), shown in your language. In
   automations use the effect's key, e.g. `effect: south_america`.
-  **Brightness picks the scene's level** (1–20 on SG-600), exactly as the
-  app's slider does.
+  **Brightness moves through the scene's levels** (1–20 on SG-600, the app's
+  slider) and smoothly between them: in-between brightness mixes the two
+  neighbouring levels, so power changes evenly. Below the first level it
+  dims further towards off, which the app can't do; the colour balance gets
+  coarse there because the values are small.
 - **Setting a colour switches to the app's custom mode.** The R, G, B and W
   channels map to Home Assistant's RGBW colour. The app caps custom colours at
   the model's power limit (61 W on SG-600); when a colour and brightness would
@@ -122,10 +131,10 @@ How the light entity maps to the app:
   light) are read back and shown as the matching scene and level, or as a
   custom colour.
 
-**The fan is automatic and not exposed.** It follows the app's own rule: each
-scene level has its fan speed, and a custom colour gets the minimum speed the
-app enforces for that power. Home Assistant never runs the LEDs with less
-cooling than the app would.
+**The fan is automatic.** It follows the app's own rule: each scene level has
+its fan speed (between levels, the brighter level's), and a custom colour gets
+the minimum speed the app enforces for that power. Home Assistant never runs
+the LEDs with less cooling than the app would. The Fan level sensor shows it.
 
 Models without custom-colour tables (e.g. SG-S…-PRO) offer scenes only (a
 brightness light with effects).
@@ -150,6 +159,9 @@ brightness light with effects).
   app. Confirm the re-authentication prompt to take it back.
 - **Unavailable after a while:** the device went out of range or lost power.
   The integration reconnects on the next poll (every 30 s) or command.
+- **Diagnostics:** the device page's ⋮ menu → **Download diagnostics** gives
+  the model, firmware and raw state (the link token is removed). Attach it to
+  issues.
 - **Debug logs:** add this to `configuration.yaml`:
 
   ```yaml
