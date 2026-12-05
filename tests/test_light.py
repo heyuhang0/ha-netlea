@@ -168,6 +168,22 @@ class LightCapabilityTests(unittest.TestCase):
         back = self.caps.custom_from_rgbw(self.caps.rgbw(custom), self.caps.brightness(custom))
         self.assertEqual(back, custom)
 
+    def test_percent_steps_send_the_app_rows(self) -> None:
+        for scene in self.caps.scenes:
+            levels = len(scene.levels)
+            for index, row in enumerate(scene.levels, start=1):
+                # Home Assistant: brightness = round(percent * 255 / 100).
+                percent = index * 100 / levels
+                brightness = round(percent * 255 / 100)
+                setting = CATALOG.SceneSetting(
+                    scene.mode_id, scene.position_for_brightness(brightness)
+                )
+                out = self.caps.output(setting)
+                self.assertEqual(setting.position, float(index), (scene.key, index))
+                self.assertEqual(out.grade, row.level)
+                self.assertEqual(out.fan_level, row.fan_level)
+                self.assertEqual(self.caps._colours_of(out.channels), row.colours)
+
     def test_scene_interpolates_between_levels(self) -> None:
         stream = self.caps.scene_by_key("stream")
         l9, l10 = stream.levels[8], stream.levels[9]
@@ -324,11 +340,14 @@ class LightCoordinatorTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_brightness_between_levels(self) -> None:
         conn = self._attach(_state((17, 5, 5, 3, 100)))
-        await self.coordinator.async_turn_on(brightness=128)  # ~level 10.04
+        await self.coordinator.async_turn_on(brightness=134)  # between levels 10 and 11
         write = conn.writes[-1]
         self.assertEqual(write["mode_id"], 2)
         self.assertEqual(self.coordinator.setting.mode_id, 2)
-        self.assertAlmostEqual(self.coordinator.setting.position, 128 / 255 * 20)
+        self.assertAlmostEqual(self.coordinator.setting.position, 134 / 255 * 20)
+        await self.coordinator.async_turn_on(brightness=128)  # 50 % = level 10
+        self.assertEqual(self.coordinator.setting.position, 10.0)
+        self.assertEqual(conn.writes[-1]["grade"], 10)
 
     async def test_effect_keeps_level(self) -> None:
         conn = self._attach(_state((17, 5, 5, 3, 100)))

@@ -431,8 +431,17 @@ class Scene:
         return max(1, min(255, round(self.clamp(position) / self.top * 255)))
 
     def position_for_brightness(self, brightness: int) -> float:
-        """Inverse of brightness()."""
-        return self.clamp(max(1, min(255, brightness)) / 255 * self.top)
+        """Inverse of brightness().
+
+        A brightness that belongs to a table level gives exactly that level,
+        so Home Assistant's percent steps (5 % for 20 levels, 10 % for 10,
+        20 % for 5) send the app's rows, fan and level unchanged.
+        """
+        brightness = max(1, min(255, brightness))
+        for index in range(1, len(self.levels) + 1):
+            if self.brightness(index) == brightness:
+                return float(index)
+        return self.clamp(brightness / 255 * self.top)
 
     def locate(self, colours: tuple[int, ...]) -> float | None:
         """The position whose output is exactly ``colours``, if any.
