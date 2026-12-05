@@ -19,7 +19,7 @@
         }
       },
       "feed_duration": {
-        "default": "mdi:fish"
+        "default": "mdi:timer-sand"
       },
       "wave_pattern": {
         "default": "mdi:waves"
@@ -33,7 +33,7 @@
     },
     "sensor": {
       "feed_end_time": {
-        "default": "mdi:fish"
+        "default": "mdi:clock"
       },
       "estimated_power": {
         "default": "mdi:flash"
