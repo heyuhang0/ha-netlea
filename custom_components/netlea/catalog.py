@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass
-from functools import lru_cache
+from functools import cached_property, lru_cache
 from pathlib import Path
 import math
 from typing import Any, Mapping
@@ -739,10 +739,7 @@ class LightCapabilities:
             raise ValueError(f"{self.model.name} has no custom colours")
         sliders = self.fit_custom(setting.sliders)
         fan_level = self._custom_fan(sliders)
-        colours = tuple(
-            channel.row(slider)[1] if slider > 0 else 0
-            for channel, slider in zip(self.custom, sliders, strict=True)
-        )
+        colours = self._wire(CustomSetting(sliders))
         return LightOutput(
             channels=self._channels(colours, self.fan_pwm(fan_level)),
             mode_id=CUSTOM_MODE_ID,
@@ -840,8 +837,8 @@ class LightCapabilities:
         if isinstance(setting, SceneSetting):
             scene = self.scene(setting.mode_id) or self.scenes[0]
             return scene.brightness(setting.position)
-        fractions = self._fractions(setting)
-        return max(1, round(max(fractions, default=0) * 255))
+        share = self._power(self._wire(setting)) / self._full_power
+        return max(1, min(255, round(share * 255)))
 
     def _fractions(self, setting: CustomSetting) -> tuple[float, ...]:
         assert self.custom is not None
@@ -875,12 +872,78 @@ class LightCapabilities:
     def custom_from_rgbw(
         self, rgbw: tuple[int, int, int, int], brightness: int
     ) -> CustomSetting:
+        """The colour ``rgbw`` at ``brightness``, on a power scale.
+
+        Brightness is a share of the full power (see ``_full_power``), as far
+        as the colour's own maximum and the power limit allow. Effects rise
+        about linearly in power too, so a colour and an effect at the same
+        brightness give about the same light.
+        """
         assert self.custom is not None
         wanted = dict(zip(RGBW_CHANNELS, rgbw, strict=True))
         peak = max(rgbw) or 1
-        scale = max(0, min(255, brightness)) / 255
-        sliders = tuple(
-            round(wanted[channel.name] / peak * scale * channel.max_slider)
+        target = max(0, min(255, brightness)) / 255 * self._full_power
+
+        strongest = max(self.custom, key=lambda channel: wanted[channel.name])
+
+        def at(scale: float) -> CustomSetting:
+            sliders = tuple(
+                round(wanted[channel.name] / peak * scale * channel.max_slider)
+                for channel in self.custom
+            )
+            if not any(sliders):
+                # Keep it on, like the effects' dimmest point: the strongest
+                # channel at its first step.
+                sliders = tuple(int(channel is strongest) for channel in self.custom)
+            return CustomSetting(self.fit_custom(sliders))
+
+        def output(setting: CustomSetting) -> float:
+            return self._power(self._wire(setting))
+
+        top = at(1.0)
+        if output(top) <= target:
+            return top
+        low, high = 0.0, 1.0
+        for _ in range(24):
+            mid = (low + high) / 2
+            if output(at(mid)) <= target:
+                low = mid
+            else:
+                high = mid
+        below, above = at(low), at(high)
+        if abs(output(above) - target) < abs(target - output(below)):
+            return above
+        return below
+
+    # -- colour brightness as a share of the full power ---------------------
+
+    def _wire(self, setting: CustomSetting) -> tuple[int, ...]:
+        assert self.custom is not None
+        return tuple(
+            channel.row(slider)[1] if slider > 0 else 0
+            for channel, slider in zip(self.custom, setting.sliders, strict=True)
+        )
+
+    @cached_property
+    def _watts_per_unit(self) -> tuple[float, ...]:
+        """Each colour's watts per wire unit, from its custom table's top row."""
+        assert self.custom is not None
+        return tuple(
+            channel.rows[-1][2] / channel.rows[-1][1] if channel.rows[-1][1] else 0.0
             for channel in self.custom
         )
-        return CustomSetting(self.fit_custom(sliders))
+
+    def _power(self, colours: tuple[int, ...]) -> float:
+        """Estimated power (W) of wire values, in colour order.
+
+        Each channel's value times its watts per unit. The app's power columns
+        are whole watts, and nominal for the effects: too coarse to set a
+        brightness by.
+        """
+        return sum(v * w for v, w in zip(colours, self._watts_per_unit, strict=True))
+
+    @cached_property
+    def _full_power(self) -> float:
+        """100 % brightness: the estimated power of the brightest effect's top
+        level, so colours and effects share one scale."""
+        return max(self._power(scene.levels[-1].colours) for scene in self.scenes)

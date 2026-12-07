@@ -150,6 +150,12 @@ class LightCapabilityTests(unittest.TestCase):
         self.assertGreater(out.power, self.caps.power_max - 3)
         self.assertEqual(len(set(setting.sliders)), 1)  # colour kept
 
+    def test_lowest_brightness_keeps_colour_on(self) -> None:
+        for rgbw in ((255, 255, 255, 255), (255, 0, 0, 0), (255, 200, 100, 50)):
+            for brightness in (1, 2, 3):
+                setting = self.caps.custom_from_rgbw(rgbw, brightness)
+                self.assertTrue(any(setting.sliders), (rgbw, brightness))
+
     def test_custom_fan_follows_app_floor(self) -> None:
         for sliders in ((0, 0, 0, 5), (20, 10, 20, 30), (60, 51, 45, 39)):
             out = self.caps.output(CATALOG.CustomSetting(sliders))
@@ -406,15 +412,34 @@ class LightCoordinatorTests(unittest.IsolatedAsyncioTestCase):
     async def test_colour_from_scene_keeps_brightness(self) -> None:
         # Stream level 10 is brightness 128; a colour without one keeps it.
         self._attach(_state((39, 31, 36, 52, 130)))
-        await self.coordinator.async_turn_on(rgbw=(0, 255, 0, 0))
+        await self.coordinator.async_turn_on(rgbw=(255, 255, 255, 255))
+        caps = self.coordinator.capabilities
         self.assertIsInstance(self.coordinator.setting, CATALOG.CustomSetting)
-        self.assertEqual(self.coordinator.capabilities.brightness(self.coordinator.setting), 128)
+        self.assertAlmostEqual(caps.brightness(self.coordinator.setting), 128, delta=2)
+
+    async def test_effect_colour_keeps_the_light(self) -> None:
+        # South America level 10 (50 %), then its own colour.
+        self._attach(_state((101, 53, 34, 6, 130)))
+        caps = self.coordinator.capabilities
+        await self.coordinator.async_turn_on(rgbw=caps.rgbw(caps.as_custom(self.coordinator.setting)))
+        colour = caps.output(self.coordinator.setting).channels[:4]
+        for got, was in zip(colour, (101, 53, 34, 6)):
+            self.assertAlmostEqual(got, was, delta=max(1, was * 0.1))
+        await self.coordinator.async_turn_on(effect="south_america")
+        self.assertEqual(caps.output(self.coordinator.setting).channels[:4], (101, 53, 34, 6))
+
+    async def test_single_colour_stops_at_its_maximum(self) -> None:
+        self._attach(_state((39, 31, 36, 52, 130)))
+        await self.coordinator.async_turn_on(rgbw=(0, 255, 0, 0), brightness=255)
+        caps = self.coordinator.capabilities
+        self.assertEqual(caps.output(self.coordinator.setting).channels[2], 177)  # green full
+        self.assertLess(caps.brightness(self.coordinator.setting), 100)
 
     async def test_effect_from_colour_keeps_brightness(self) -> None:
         self._attach(_state((39, 31, 36, 52, 130)))
         await self.coordinator.async_turn_on(rgbw=(0, 255, 0, 0), brightness=64)
         caps = self.coordinator.capabilities
-        colour = caps.brightness(self.coordinator.setting)  # 64 on the slider steps
+        colour = caps.brightness(self.coordinator.setting)
         await self.coordinator.async_turn_on(effect="high_cri")
         self.assertEqual(self.coordinator.setting.mode_id, 5)
         self.assertEqual(caps.brightness(self.coordinator.setting), colour)

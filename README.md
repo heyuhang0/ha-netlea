@@ -123,9 +123,15 @@ How the light entity maps to the app:
   dims further towards off, which the app can't do; the colour balance gets
   coarse there because the values are small.
 - **Setting a colour switches to the app's custom mode.** The R, G, B and W
-  channels map to Home Assistant's RGBW colour. The app caps custom colours at
-  the model's power limit (61 W on SG-600); when a colour and brightness would
-  exceed it, the brightness is lowered to fit.
+  channels map to Home Assistant's RGBW colour. **Brightness is a share of
+  the full power** (the brightest effect's top level), estimated from the
+  channel values. Effects rise about evenly in power too, so a colour at 30 %
+  gives about the light of an effect at 30 %, and switching between them keeps
+  the light level. A single channel can't reach the full power, so it stops at
+  its own maximum (on SG-600 red at about 24 %, green 28 %, blue 55 %, white 63 %).
+  The app caps custom colours at the model's power limit (61 W on SG-600);
+  when a colour and brightness would exceed it, the brightness is lowered to
+  fit.
 - **Turning on without options** restores what was on before, also after a
   Home Assistant restart.
 - Changes made on the light by other means (e.g. a schedule stored on the
