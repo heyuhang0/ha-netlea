@@ -403,6 +403,22 @@ class LightCoordinatorTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(write["channels"][1:4], (0, 0, 0))
         self.assertIsInstance(self.coordinator.setting, CATALOG.CustomSetting)
 
+    async def test_colour_from_scene_keeps_brightness(self) -> None:
+        # Stream level 10 is brightness 128; a colour without one keeps it.
+        self._attach(_state((39, 31, 36, 52, 130)))
+        await self.coordinator.async_turn_on(rgbw=(0, 255, 0, 0))
+        self.assertIsInstance(self.coordinator.setting, CATALOG.CustomSetting)
+        self.assertEqual(self.coordinator.capabilities.brightness(self.coordinator.setting), 128)
+
+    async def test_effect_from_colour_keeps_brightness(self) -> None:
+        self._attach(_state((39, 31, 36, 52, 130)))
+        await self.coordinator.async_turn_on(rgbw=(0, 255, 0, 0), brightness=64)
+        caps = self.coordinator.capabilities
+        colour = caps.brightness(self.coordinator.setting)  # 64 on the slider steps
+        await self.coordinator.async_turn_on(effect="high_cri")
+        self.assertEqual(self.coordinator.setting.mode_id, 5)
+        self.assertEqual(caps.brightness(self.coordinator.setting), colour)
+
     async def test_unknown_effect_is_rejected(self) -> None:
         conn = self._attach(_state((17, 5, 5, 3, 100)))
         with self.assertRaises(BASE.HomeAssistantError):

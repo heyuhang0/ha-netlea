@@ -137,7 +137,7 @@ class NetleaLightCoordinator(NetleaCoordinator[LightConnection, LightData, p.Lig
                     translation_domain=DOMAIN, translation_key="no_custom_colour"
                 )
             if brightness is None:
-                brightness = caps.brightness(base) if isinstance(base, CustomSetting) else 255
+                brightness = caps.brightness(base)  # keep it, from a scene too
             return caps.custom_from_rgbw(rgbw, brightness)
         if effect is not None:
             scene = caps.scene_by_key(effect)
@@ -154,7 +154,8 @@ class NetleaLightCoordinator(NetleaCoordinator[LightConnection, LightData, p.Lig
                 current = caps.scene(base.mode_id) or caps.scenes[0]
                 position = scene.clamp(base.position / current.top * scene.top)
             else:
-                position = scene.position_of_level(caps.default_level)
+                # From a custom colour: keep the brightness.
+                position = scene.position_for_brightness(caps.brightness(base))
             return SceneSetting(scene.mode_id, position)
         if brightness is not None:
             if isinstance(base, SceneSetting):
